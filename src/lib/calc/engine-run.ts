@@ -12,6 +12,7 @@ import {
   n,
 } from "./engine";
 import { calcEqualizeExtraPpg, calcNoDpPill, calcSlugAt200FtMin } from "./engine-nodp";
+import { APL_FLOW_EXPONENT } from "./apl-flow";
 import { pillColumnFromInputs, pillHeightOfVolume, taperedGeometryError, taperedGeometryFromInputs } from "./tapered-column";
 import { DEPTH_BEYOND_TD, depthBeyondFields, depthBlockMessage } from "./depth";
 
@@ -55,6 +56,7 @@ function blockedResults(inputs: WellInputs): CalcResults | null {
   ]);
   return {
     masp: Number.NaN,
+    assumptions: { aplFlowExponent: APL_FLOW_EXPONENT },
     initialApl: Number.NaN,
     initialAplAnchor: Number.NaN,
     drillStringCap: Number.NaN,
@@ -213,6 +215,7 @@ export function calculate(inputs: WellInputs): CalcResults {
 
   return {
     masp: pressures.masp,
+    assumptions: { aplFlowExponent: APL_FLOW_EXPONENT },
     initialApl: pressures.initialApl,
     initialAplAnchor: pressures.initialAplAnchor,
     drillStringCap: caps.drillStringCap,

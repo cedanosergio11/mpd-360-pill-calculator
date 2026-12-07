@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { APL_FLOW_EXPONENT, aplAtFlow } from "./apl-flow";
 import { calculate, collectWarnings } from "./engine";
 import { EMPTY_INPUTS } from "./examples";
 import { buildSchedule, CHOKE_CONTROL_FLOOR_PSI } from "./schedule";
@@ -208,17 +209,23 @@ describe("static SBP step-down follows pill height", () => {
     expect(staticSbpAtAnnulusPill(segs, 1000, 683, 0.1508)).toBe(0);
   });
 
-  it("dynamic SBP column uses the same height logic and never undershoots the old early drop", () => {
-    const row3 = sched.rows[2];
+  it("required dynamic SBP is this row's static minus APL at this row's flow", () => {
+    const n = r.assumptions.aplFlowExponent;
+    expect(n).toBe(APL_FLOW_EXPONENT);
+    for (const row of sched.rows) {
+      const apl = aplAtFlow(r.initialApl, 300, row.flow, n);
+      expect(row.aplPsi).toBeCloseTo(apl, 9);
+      expect(row.dynamicSbpRequired).toBeCloseTo(row.staticSbp - apl, 9);
+    }
+    // Step 3 (60 bbl annulus, 300 gpm) is still just above the floor.
+    expect(sched.rows[2].dynamicSbpRequired).toBeGreaterThan(50);
+    // Step 4 is the 90 bbl / 268 psi static row: first overshoot at 300 gpm.
     const row4 = sched.rows[3];
-    const segs = taperedSegments(GEOM);
-    const g = (18.5 - 15.6) * 0.052;
-    const h30 = pillHeightOfVolume(segs, 30, "annulus");
-    const h60 = pillHeightOfVolume(segs, 60, "annulus");
-    expect(row3.sbp).toBeCloseTo(r.pressureDifferential - g * h30, 0);
-    // Old code dropped the liner rate again on step 4 and hit the 50 psi floor (50.0).
-    expect(typeof row4.sbp === "number" ? row4.sbp : 0).toBeCloseTo(Math.max(50, r.pressureDifferential - g * h60), 0);
-    expect(typeof row4.sbp === "number" ? row4.sbp : 0).toBeGreaterThan(50);
+    expect(row4.volume).toBeCloseTo(263, 2);
+    expect(Math.round(row4.staticSbp)).toBe(268);
+    expect(row4.flow).toBe(300);
+    expect(row4.dynamicSbpRequired).toBeLessThan(0);
+    expect(row4.targetExceeded?.psi).toBeCloseTo(-row4.dynamicSbpRequired, 9);
   });
 });
 
@@ -398,12 +405,13 @@ describe("belowChokeFloor: required SBP in [0, floor)", () => {
 
 describe("production flow ladder uses each step's actual height", () => {
   it("Case A tapered: after the hanger the cut is gentler than the old liner-rate factor", () => {
-    // On 4cb39b7 the ladder used one liner-rate gain (172 psi / 30 bbl) for every cut,
-    // so the flows were 300/300/300/300/300/190/120/70. Past the hanger a 30 bbl step
-    // is only ~88 psi, so the sqrt((APL − gain)/APL) factor is larger and the cuts are 280/230/190.
+    // Ladder cuts are chosen from pass-1 hidden SBP (required at the initial 300 gpm).
+    // Required now uses this row's static, so hidden hits the 50 psi floor at the 90 bbl
+    // row (step 4). The cut therefore starts at step 5. (5f02016 used the previous
+    // row's volume, which delayed the floor by one step and gave 300×5 then 280/230/190.)
     const r = calculate(TAPERED);
     const flows = buildSchedule(TAPERED, r, "noSlug").rows.map((row) => row.flow);
-    expect(flows).toEqual([300, 300, 300, 300, 300, 280, 230, 190]);
+    expect(flows).toEqual([300, 300, 300, 300, 250, 240, 200, 160]);
   });
 });
 
@@ -411,12 +419,16 @@ describe("first vs worst over-target (Case A tapered)", () => {
   it("keeps targetExceeded as the worst row and firstTargetExceeded as the first step over", () => {
     const r = calculate(TAPERED);
     const sched = buildSchedule(TAPERED, r, "noSlug");
-    // First overshoot is step 5: ~36 psi at 300 gpm. Worst is the last row: ~233 psi at 190 gpm.
-    expect(sched.firstTargetExceeded?.step).toBe(5);
+    // First overshoot is the 90 bbl / 268 psi static row: step 4, ~36 psi at 300 gpm.
+    // Worst is the last row (static 0 at the ladder flow of 160 gpm): overshoot = APL(160) ≈ 98 psi.
+    expect(sched.firstTargetExceeded?.step).toBe(4);
     expect(sched.firstTargetExceeded?.psi).toBeCloseTo(36, 0);
     expect(sched.firstTargetExceeded?.gpm).toBe(300);
+    expect(sched.rows[3].volume).toBeCloseTo(263, 2); // 173 string + 90 annulus
+    expect(Math.round(sched.rows[3].staticSbp)).toBe(268);
     expect(sched.targetExceeded?.step).toBe(8);
-    expect(sched.targetExceeded?.psi).toBeCloseTo(233, 0);
-    expect(sched.targetExceeded?.gpm).toBe(190);
+    expect(sched.targetExceeded?.psi).toBeCloseTo(sched.rows[7].aplPsi, 9);
+    expect(sched.targetExceeded?.gpm).toBe(160);
+    expect(Math.round(sched.rows[7].staticSbp)).toBe(0);
   });
 });

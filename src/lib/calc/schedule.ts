@@ -1,4 +1,5 @@
 import { asNum, floorTo, isNum, nonNegative, safeDiv } from "@/lib/utils";
+import { APL_FLOW_EXPONENT, aplAtFlow, requiredDynamicSbp } from "./apl-flow";
 import { annulusPillVolumeAt, pillColumnFromInputs, pillHeightOfVolume, staticSbpAtAnnulusPill } from "./tapered-column";
 import type { CalcResults, PillMode, ScheduleResult, ScheduleRow, WellInputs } from "./types";
 
@@ -139,49 +140,25 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
     useVolumeSbp && column
       ? pillHeightOfVolume(column, annulusPillVolumeAt(pumpedBbl, stringVolBbl, annulusPillBbl), "annulus")
       : Number.NaN;
-  // Dynamic SBP at annulus-empty, from step 2 on.
-  const baseSbp =
-    withSlug && !results.slugFits ? results.pressureDifferentialSlug : results.pressureDifferential;
-  const flatDecrement = (from: number) =>
-    from > results.resolutionPressureGain ? Math.max(from - results.resolutionPressureGain, floorPsi) : floorPsi;
+  /**
+   * Two-pass flow / APL rule (no iteration, no circular solve):
+   *   Pass 1 — compute static SBP from this row's volume. Required SBP and the
+   *   hidden series for the production ladder use APL at the *initial* flow (q0).
+   *   That answers: "would we lose choke control if we stayed at q0?"
+   *   Pass 2 — assign ladder flows from the pass-1 hidden series, then recompute
+   *   APL and required SBP at each row's assigned flow. Displayed SBP, Open Choke,
+   *   targetExceeded and belowChokeFloor all use the pass-2 numbers.
+   * The ladder never sees the flow-adjusted APL, so the cut cannot chase itself.
+   */
+  const anchorApl = isNum(results.initialAplAnchor) ? results.initialAplAnchor : results.initialApl;
+  const aplExponent = results.assumptions?.aplFlowExponent ?? APL_FLOW_EXPONENT;
+  const aplAt = (qGpm: number) => aplAtFlow(anchorApl, initialFlow, qGpm, aplExponent);
 
   const rows: ScheduleRow[] = [];
-  let hiddenSbp = withSlug ? results.pressureDifferentialSlug : results.pressureDifferential;
-  const initialHidden = hiddenSbp;
   let priorStatic = Number.NaN;
-  const hiddenTrace: number[] = [];
 
   for (let step = 1; step <= 80; step += 1) {
     const prevVolume = rows.length ? rows[rows.length - 1].volume : 0;
-    let sbp: number | "Open Choke" = "Open Choke";
-    if (step === 1 && hiddenSbp > 0) {
-      sbp = hiddenSbp;
-    } else if (!withSlug && step === 2 && odDp > 0 && hiddenSbp > 0) {
-      sbp = results.pressureDifferential;
-    } else if (withSlug && step === 2 && results.slugFits) {
-      hiddenSbp = results.pressureDifferential;
-      if (hiddenSbp > 0) sbp = hiddenSbp;
-    } else if (step > 2 && hiddenSbp > floorPsi) {
-      hiddenSbp = useVolumeSbp
-        ? Math.max(baseSbp - gradientPsiPerFt * placedHeightAt(prevVolume), floorPsi)
-        : flatDecrement(hiddenSbp);
-      sbp = hiddenSbp;
-    } else if (withSlug && step === 2 && hiddenSbp > floorPsi) {
-      hiddenSbp = useVolumeSbp
-        ? Math.max(baseSbp - gradientPsiPerFt * placedHeightAt(prevVolume), floorPsi)
-        : flatDecrement(hiddenSbp);
-      sbp = hiddenSbp;
-    }
-    // Required dynamic SBP before the choke floor. Negative: target exceeded with the choke open.
-    const dynamicSbpRequired = useVolumeSbp
-      ? (step === 1 ? initialHidden : baseSbp) - (step === 1 ? 0 : gradientPsiPerFt * placedHeightAt(prevVolume))
-      : typeof sbp === "number"
-        ? sbp
-        : hiddenSbp;
-
-    const numericHidden = typeof sbp === "number" ? sbp : 0;
-    hiddenTrace.push(typeof sbp === "number" ? sbp : hiddenSbp <= floorPsi ? floorPsi : hiddenSbp);
-
     const slugOffset = withSlug && results.slugPsiEquivalent > 0 ? results.slugPsiEquivalent : 0;
     let staticSbp: number;
     if (slugOffset > 0) {
@@ -208,6 +185,11 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
     }
     priorStatic = staticSbp;
 
+    // Pass 1: required at the initial flow, from THIS row's static (not the previous volume).
+    const apl0 = aplAt(initialFlow);
+    const requiredAtQ0 = requiredDynamicSbp(staticSbp, apl0);
+    const hidden = isNum(requiredAtQ0) && requiredAtQ0 > floorPsi ? requiredAtQ0 : floorPsi;
+
     let notes = "";
     if (withSlug && step === 1) notes = `Remaining KMW after ${Math.round(results.slugPillVol)} bbl slug`;
     if (!withSlug && step === 1) notes = "KMW into drill string";
@@ -217,10 +199,9 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
 
     rows.push({
       step,
-      sbp: typeof sbp === "number" && sbp <= floorPsi && step > 2 && numericHidden <= floorPsi && hiddenSbp <= floorPsi && sbp === floorPsi
-        ? floorPsi
-        : sbp,
-      dynamicSbpRequired,
+      sbp: hidden,
+      dynamicSbpRequired: requiredAtQ0,
+      aplPsi: apl0,
       targetExceeded: null,
       belowChokeFloor: null,
       flow: initialFlow,
@@ -229,7 +210,7 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
       density: volume <= heavyVolume + 1e-6 ? kmw : currentMw,
       staticSbp,
       activityNotes: notes,
-      hiddenSbp: hiddenTrace[step - 1] ?? 0,
+      hiddenSbp: hidden,
     });
 
     if (volume >= finalVolume - 1e-9) break;
@@ -242,7 +223,7 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
     volume = nextVolume;
   }
 
-  // Open choke once hidden SBP has floored at the control floor on a later row
+  // Pass 1 display: floor, then Open Choke on a later floored row. The ladder reads this series.
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i];
     if (i >= 2 && typeof row.sbp === "number" && row.sbp <= floorPsi) {
@@ -254,7 +235,6 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
   }
 
   if (section === "Production") {
-    const apl = isNum(results.initialAplAnchor) ? results.initialAplAnchor : results.initialApl;
     const hiddenForLadder = rows.map((r) =>
       typeof r.sbp === "number" ? r.sbp : r.hiddenSbp || floorPsi,
     );
@@ -265,7 +245,7 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
       }
       return results.resolutionPressureGain;
     });
-    const ladder = productionFlowLadder(initialFlow, apl, stepPressureGains, hiddenForLadder, floorPsi);
+    const ladder = productionFlowLadder(initialFlow, anchorApl, stepPressureGains, hiddenForLadder, floorPsi);
     rows.forEach((row, i) => {
       if (i === 0 || i === 1) {
         row.flow = initialFlow;
@@ -274,6 +254,32 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
         row.flow = ladder[i] ?? floorTo(initialFlow, 10);
       }
     });
+  }
+
+  // Pass 2: APL and required SBP at the assigned flow. Display and flags follow these numbers.
+  rows.forEach((row) => {
+    const apl = aplAt(row.flow);
+    const required = requiredDynamicSbp(row.staticSbp, apl);
+    row.aplPsi = apl;
+    row.dynamicSbpRequired = required;
+    if (!isNum(required)) {
+      row.sbp = "Open Choke";
+    } else if (required > floorPsi) {
+      row.sbp = required;
+    } else if (required >= 0) {
+      row.sbp = floorPsi;
+    } else {
+      row.sbp = floorPsi;
+    }
+  });
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    if (i >= 2 && typeof row.sbp === "number" && row.sbp <= floorPsi) {
+      const prev = rows[i - 1];
+      if (typeof prev.sbp === "number" && prev.sbp <= floorPsi || prev.sbp === "Open Choke") {
+        row.sbp = "Open Choke";
+      }
+    }
   }
 
   // Target exceeded: required dynamic SBP below 0 means the target is over even with the choke open.

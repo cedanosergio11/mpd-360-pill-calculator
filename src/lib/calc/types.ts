@@ -131,7 +131,18 @@ export interface BalancedWithDp {
   remainingKmwInDp: number;
 }
 
+export interface CalcAssumptions {
+  /**
+   * Exponent n in APL(q) = APL_anchor × (q / q_anchor)^n.
+   * Used because the spotting engine has no annular-friction model vs flow.
+   * Not measured on this well. Show it on screen.
+   */
+  aplFlowExponent: number;
+}
+
 export interface CalcResults {
+  assumptions: CalcAssumptions;
+
   masp: number;
   initialApl: number;
   initialAplAnchor: number;
@@ -226,8 +237,10 @@ export interface BelowChokeFloor {
 
 export interface ScheduleRow {
   step: number;
-  /** Required dynamic SBP before the choke floor / open choke, psi. Negative means target exceeded. */
+  /** Required dynamic SBP = static SBP − APL at this row's flow, psi. Negative means target exceeded. */
   dynamicSbpRequired: number;
+  /** Annular pressure loss at this row's flow, psi. */
+  aplPsi: number;
   /** Set when dynamicSbpRequired < 0: "target exceeded by psi at gpm". */
   targetExceeded: TargetExceeded | null;
   /** Set when 0 <= dynamicSbpRequired < floor: choke is out of its control range but not fully open. */
