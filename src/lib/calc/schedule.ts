@@ -1,4 +1,5 @@
 import { asNum, floorTo, isNum, nonNegative, safeDiv } from "@/lib/utils";
+import { annulusPillVolumeAt, pillHeightOfVolume, staticSbpAtAnnulusPill, taperedColumnFromInputs } from "./tapered-column";
 import type { CalcResults, PillMode, ScheduleResult, ScheduleRow, WellInputs } from "./types";
 
 function productionFlowLadder(
@@ -99,6 +100,15 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
       : Math.min(resolution, finalVolume);
   let volume = Math.min(withSlug ? slugInitial : noSlugInitial, finalVolume);
 
+  // Tapered, no slug: SBP follows the pill HEIGHT in the annulus, from the cumulative annulus
+  // volume (liner annulus cap up to the hanger, larger casing cap above), not a fixed psi/step.
+  const taperedSegs = !withSlug ? taperedColumnFromInputs(inputs) : null;
+  const gradientPsiPerFt = (kmw - currentMw) * 0.052;
+  const stringVolBbl = nonNegative(results.drillStringVolAtSpot);
+  const annulusPillBbl = nonNegative(results.requiredVolAnnulus);
+  const useVolumeSbp =
+    taperedSegs !== null && isNum(gradientPsiPerFt) && isNum(stringVolBbl) && isNum(annulusPillBbl);
+
   const rows: ScheduleRow[] = [];
   let hiddenSbp = withSlug ? results.pressureDifferentialSlug : results.pressureDifferential;
   let priorStatic = Number.NaN;
@@ -114,10 +124,17 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
       hiddenSbp = results.pressureDifferential;
       if (hiddenSbp > 0) sbp = hiddenSbp;
     } else if (step > 2 && hiddenSbp > 50) {
-      hiddenSbp =
-        hiddenSbp > results.resolutionPressureGain
-          ? Math.max(hiddenSbp - results.resolutionPressureGain, 50)
-          : 50;
+      if (useVolumeSbp && taperedSegs) {
+        // SBP for this row = initial differential less the pill height placed by the prior row's volume.
+        const prevAnnulus = annulusPillVolumeAt(rows[rows.length - 1].volume, stringVolBbl, annulusPillBbl);
+        const placedFt = pillHeightOfVolume(taperedSegs, prevAnnulus, "annulus");
+        hiddenSbp = Math.max(results.pressureDifferential - gradientPsiPerFt * placedFt, 50);
+      } else {
+        hiddenSbp =
+          hiddenSbp > results.resolutionPressureGain
+            ? Math.max(hiddenSbp - results.resolutionPressureGain, 50)
+            : 50;
+      }
       sbp = hiddenSbp;
     } else if (withSlug && step === 2 && hiddenSbp > 50) {
       hiddenSbp =
@@ -136,6 +153,13 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
       if (step === 1) staticSbp = Math.max(0, results.staticStrippingPressure - slugOffset);
       else if (step === 2) staticSbp = Math.max(0, results.staticStrippingPressure - slugOffset * 2);
       else staticSbp = Math.max(0, priorStatic - results.resolutionPressureGain - slugOffset);
+    } else if (useVolumeSbp && taperedSegs) {
+      staticSbp = staticSbpAtAnnulusPill(
+        taperedSegs,
+        annulusPillVolumeAt(volume, stringVolBbl, annulusPillBbl),
+        results.staticStrippingPressure,
+        gradientPsiPerFt,
+      );
     } else {
       staticSbp = Math.max(
         0,

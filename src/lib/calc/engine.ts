@@ -9,6 +9,12 @@ import {
   safeDiv,
 } from "@/lib/utils";
 import { TRIP_TABLES, tripTableKey } from "./tables";
+import {
+  pillVolumeOfHeight,
+  taperedGeometryError,
+  taperedGeometryFromInputs,
+  taperedSegments,
+} from "./tapered-column";
 import type {
   CementResults,
   TaperedResults,
@@ -81,34 +87,34 @@ export function calcCement(inputs: WellInputs): CementResults {
   };
 }
 
+/**
+ * Tapered pill volumes. The pill is stacked UP from the spot depth (see tapered-column.ts):
+ * open hole below the liner shoe (if the spot is there), the liner only between spot and
+ * hanger, then the larger casing. Liner below the spot never holds pill.
+ */
 export function calcTapered(inputs: WellInputs, heightPillNoDp: number): TaperedResults {
   const spotMd = n(inputs, "spotMd");
-  const ohDia = n(inputs, "openHoleDia");
-  const linerId = n(inputs, "linerId");
-  const linerHanger = n(inputs, "linerHangerMd");
-  const linerShoe = n(inputs, "linerShoeMd");
-  const casingIdLarger = n(inputs, "casingIdLarger");
-  const odDp1 = n(inputs, "odDp1") || n(inputs, "odDp");
   const idDp1 = n(inputs, "idDp1") || n(inputs, "idDp");
   const lengthDp1 = n(inputs, "lengthDp1");
   const idDp2 = n(inputs, "idDp2");
 
+  const geometry = taperedGeometryFromInputs(inputs);
   const lengthDp2 = spotMd - (isNum(lengthDp1) ? lengthDp1 : 0);
-  const openHoleLength = !isNum(linerShoe) || spotMd <= linerShoe ? 0 : spotMd - linerShoe;
-  const linerLength = (isNum(linerShoe) ? linerShoe : 0) - (isNum(linerHanger) ? linerHanger : 0);
+  const segs = taperedGeometryError(geometry) ? null : taperedSegments(geometry);
+  // Segment lengths as stacked from the spot. With tapered off or blank, keep the legacy 0 / raw values.
+  const linerShoe = n(inputs, "linerShoeMd");
+  const linerHanger = n(inputs, "linerHangerMd");
+  const lengthOf = (kind: "openHole" | "liner") =>
+    segs
+      ? (segs.find((s) => s.kind === kind)?.lengthFt ?? 0)
+      : kind === "openHole"
+        ? !isNum(linerShoe) || spotMd <= linerShoe
+          ? 0
+          : spotMd - linerShoe
+        : (isNum(linerShoe) ? linerShoe : 0) - (isNum(linerHanger) ? linerHanger : 0);
 
-  const ohCap = capBblFt(ohDia);
-  const linerCap = capBblFt(linerId);
-  const largeCap = capBblFt(casingIdLarger);
-  const remainingHeight = heightPillNoDp - (linerLength + openHoleLength);
-
-  const totalPillVol =
-    ohCap * openHoleLength + linerCap * linerLength + largeCap * remainingHeight;
-
-  const pillNeededAnnulus =
-    annularBblFt(ohDia, odDp1) * openHoleLength +
-    annularBblFt(linerId, odDp1) * linerLength +
-    annularBblFt(casingIdLarger, odDp1) * remainingHeight;
+  const totalPillVol = segs ? pillVolumeOfHeight(segs, heightPillNoDp, "bore") : Number.NaN;
+  const pillNeededAnnulus = segs ? pillVolumeOfHeight(segs, heightPillNoDp, "annulus") : Number.NaN;
 
   const dpVolume = capBblFt(idDp2) * lengthDp2 + capBblFt(idDp1) * (isNum(lengthDp1) ? lengthDp1 : 0);
   const mudInAnnulusAfterPumping = totalPillVol - dpVolume;
@@ -117,8 +123,8 @@ export function calcTapered(inputs: WellInputs, heightPillNoDp: number): Tapered
 
   return {
     lengthDp2,
-    openHoleLength,
-    linerLength,
+    openHoleLength: lengthOf("openHole"),
+    linerLength: lengthOf("liner"),
     totalPillVol,
     pillNeededAnnulus,
     dpVolume,

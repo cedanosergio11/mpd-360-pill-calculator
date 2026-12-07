@@ -12,6 +12,7 @@ import {
   n,
 } from "./engine";
 import { calcEqualizeExtraPpg, calcNoDpPill, calcSlugAt200FtMin } from "./engine-nodp";
+import { taperedGeometryError, taperedGeometryFromInputs } from "./tapered-column";
 import { DEPTH_BEYOND_TD, depthBeyondFields, depthBlockMessage } from "./depth";
 
 function nanRecord<T extends object>(keys: (keyof T)[]): T {
@@ -179,8 +180,13 @@ export function calculate(inputs: WellInputs): CalcResults {
       ? eqx.minHeightWithDp - caps.spotMd
       : 0;
 
-  const procedurePossible = !(isNum(pill.heightPillNoDp) && isNum(caps.spotMd) && pill.heightPillNoDp > caps.spotMd);
-  const errorReason = !procedurePossible
+  const taperedError =
+    inputs.taperedOn === true ? taperedGeometryError(taperedGeometryFromInputs(inputs)) : null;
+  const procedurePossible =
+    !taperedError && !(isNum(pill.heightPillNoDp) && isNum(caps.spotMd) && pill.heightPillNoDp > caps.spotMd);
+  const errorReason = taperedError
+    ? taperedError
+    : !procedurePossible
     ? "ERROR — PROCEDURE NOT POSSIBLE. Pill height without drill pipe exceeds spot depth. Increase spot depth or change parameters."
     : null;
 
@@ -358,7 +364,7 @@ export function collectWarnings(inputs: WellInputs, results: CalcResults): Warni
   if (inputs.taperedOn) {
     warnings.push({
       level: "info",
-      text: "Tapered casing/string trigger is ON. Confirm the pill is spotted at the liner shoe and pill height exceeds liner length.",
+      text: "Tapered casing/string trigger is ON. The pill is stacked up from the spot depth: liner only between spot and hanger, larger casing above.",
     });
   }
   if (!warnings.some((w) => w.level === "error")) {

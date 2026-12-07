@@ -8,6 +8,7 @@ import {
 } from "@/lib/utils";
 import { equalizeFloatAirCap, surveyFromInputs, tvdOfSurvey } from "./equalize";
 import { bbl, placedAnnulusBbl } from "./nodp-placement";
+import { pillHeightOfVolume, pillVolumeOfHeight, taperedColumnFromInputs } from "./tapered-column";
 import type { TaperedResults, WellInputs } from "./types";
 import { calcTapered, type TripStatic, type WellCaps } from "./engine";
 
@@ -73,6 +74,12 @@ export function calcNoDpPill(inputs: WellInputs, caps: WellCaps, pressures: Trip
         ? safeDiv(totalPillVol, capPipeOh)
         : drillStringOpenHole + (totalPillVol - volOhWithPipe) / capPipeCsg;
   }
+  // Tapered: balanced height with the string in the hole, stacked from the spot with
+  // liner (annulus + string) cap up to the hanger and casing (annulus + string) cap above.
+  const taperedSegs = useTapered ? taperedColumnFromInputs(inputs) : null;
+  if (taperedSegs && isNum(totalPillVol)) {
+    minHeightPillWithDp = pillHeightOfVolume(taperedSegs, totalPillVol, "annulusPlusString", drillStringCap);
+  }
   const correctedPillVol = useTapered
     ? round(requiredVolAnnulus, 0)
     : placedAnnulusBbl(bbl(requiredVolAnnulus), bbl(calculatedChase));
@@ -126,6 +133,7 @@ export function calcEqualizeExtraPpg(inputs: WellInputs, caps: WellCaps, pill: N
   const { currentMw, kmw, desiredEmw, targetPressure, casingTvd, anchorTvd } = pressures;
   const { spotMd, spotTvd, drillStringCap, annularCap } = caps;
   const { finalKwm, correctedChase, heightPillNoDp } = pill;
+  const taperedSegs = inputs.taperedOn === true ? taperedColumnFromInputs(inputs) : null;
   const eq = equalizeFloatAirCap({
     bitMd: spotMd,
     tvdOf: tvdOfSurvey(surveyFromInputs(inputs)),
@@ -136,6 +144,12 @@ export function calcEqualizeExtraPpg(inputs: WellInputs, caps: WellCaps, pill: N
     pipeKmwVolume: isNum(finalKwm) ? finalKwm : 0,
     pipeChaseVolume: isNum(correctedChase) ? correctedChase : 0,
     annularHeightMd: heightPillNoDp,
+    ...(taperedSegs
+      ? {
+          annulusVolumeOfHeight: (h: number) => pillVolumeOfHeight(taperedSegs, h, "annulus"),
+          annulusHeightOfVolume: (v: number) => pillHeightOfVolume(taperedSegs, v, "annulus"),
+        }
+      : {}),
   });
   const minHeightWithDp = eq.equalizedAnnularHeightMd;
   const balancedAdditionalPsi = eq.extraPsi;
