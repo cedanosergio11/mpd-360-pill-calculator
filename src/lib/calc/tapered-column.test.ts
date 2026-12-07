@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { calculate, collectWarnings } from "./engine";
 import { EMPTY_INPUTS } from "./examples";
 import { buildSchedule } from "./schedule";
+import { isBelowTarget, isNearFit } from "./balanced";
 import {
   annulusPillVolumeAt,
   pillHeightOfVolume,
@@ -15,11 +16,11 @@ import type { WellInputs } from "./types";
 import { annularBblFt, capBblFt } from "@/lib/utils";
 
 /**
- * Reference table (270.08 / 180.97 / 89.11 / 355) is the 8.54 in casing run. The spec's
- * 0.05109 annulus cap is 8.535 in and its 0.07085 open-hole cap is 8.54 in, so both are
- * exercised: CASING_ID drives the main case, 8.535 is checked within 1 psi / 1 bbl.
+ * "Case A" (generic, no real names). Reference table 270.08 / 180.97 / 89.11 / 355 is the 8.54 in
+ * larger casing run; 8.535 in is also exercised within 1 psi / 3 ft. Capacities always come
+ * from the entered IDs (no capacity constants in src or tests).
  *
- * Generic EXAMPLE well: larger casing to the hanger, 6.875 in liner to the shoe, pill spotted inside the liner. */
+ * Larger casing to the hanger, 6.875 in liner to the shoe, pill spotted inside the liner. */
 const CASING_ID = 8.54;
 const GEOM: TaperedGeometry = {
   spotMd: 12177,
@@ -33,7 +34,7 @@ const GEOM: TaperedGeometry = {
 
 const TAPERED: WellInputs = {
   ...EMPTY_INPUTS,
-  wellName: "EXAMPLE",
+  wellName: "Case A",
   client: "",
   date: "",
   producedBy: "",
@@ -78,15 +79,17 @@ const LINER_ANN = annularBblFt(6.875, 4.5);
 const CASING_ANN = annularBblFt(CASING_ID, 4.5);
 const STRING = capBblFt(3.826);
 
-describe("tapered capacities (test case)", () => {
-  it("matches the rounded caps used in the spec", () => {
-    expect(LINER_ANN).toBeCloseTo(0.02624, 5);
-    expect(annularBblFt(8.535, 4.5)).toBeCloseTo(0.05109, 5);
-    expect(CASING_ANN).toBeCloseTo(0.05118, 5);
-    expect(capBblFt(6.875)).toBeCloseTo(0.04592, 5);
-    expect(capBblFt(8.54)).toBeCloseTo(0.07085, 5);
-    expect(LINER_ANN + STRING).toBeCloseTo(0.04046, 5);
-    expect(annularBblFt(8.535, 4.5) + STRING).toBeCloseTo(0.06532, 4);
+describe("capacities come from the entered IDs", () => {
+  it("annulus and string caps are (ID^2 - OD^2) / 1029.4 and ID^2 / 1029.4", () => {
+    expect(LINER_ANN).toBeCloseTo((6.875 ** 2 - 4.5 ** 2) / 1029.4, 12);
+    expect(CASING_ANN).toBeCloseTo((CASING_ID ** 2 - 4.5 ** 2) / 1029.4, 12);
+    expect(STRING).toBeCloseTo(3.826 ** 2 / 1029.4, 12);
+    const segs = taperedSegments(GEOM);
+    expect(segs[0].annulusBblFt).toBe(LINER_ANN);
+    expect(segs[1].annulusBblFt).toBe(CASING_ANN);
+    // A different entered ID changes the capacity: nothing is hardcoded.
+    const wider = taperedSegments({ ...GEOM, casingIdLarger: 9.625 });
+    expect(wider[1].annulusBblFt).toBeCloseTo((9.625 ** 2 - 4.5 ** 2) / 1029.4, 12);
   });
 });
 
@@ -232,7 +235,7 @@ describe("balanced state with DP", () => {
     expect(Math.abs(r535.minHeightPillWithDp - 4911)).toBeLessThan(3);
     const ppge = 16.5 + ((18.5 - 15.6) * (r.minHeightPillWithDp - r.heightPillNoDp)) / 14595;
     expect(ppge).toBeCloseTo(16.58, 2);
-    // Volume check: 2,040 ft at 0.04046 + the rest at 0.06532 holds the whole pill.
+    // Volume check: liner (annulus + string) cap up to the hanger, casing above, holds the whole pill.
     const segs = taperedSegments(GEOM);
     expect(pillVolumeOfHeight(segs, r.minHeightPillWithDp, "annulusPlusString", STRING)).toBeCloseTo(
       r.totalPillVol,
@@ -240,12 +243,44 @@ describe("balanced state with DP", () => {
     );
   });
 
+  it("exposes balancedWithDp and drives the displayed with-DP fields from it", () => {
+    const b = r.balancedWithDp;
+    expect(b.label).toBe("Balanced after U-tube (string open)");
+    expect(b.heightFt).toBe(r.minHeightWithDp);
+    expect(b.heightFt).toBe(r.minHeightPillWithDp);
+    expect(b.topMdFt).toBeCloseTo(12177 - b.heightFt, 9);
+    expect(r.topOfPillWithDp).toBeCloseTo(b.topMdFt, 9);
+    expect(b.anchorEsdPpg).toBe(r.anchorPointEsd);
+    expect(b.anchorEsdPpg).toBeCloseTo(16.575, 2);
+    expect(b.reachesSurface).toBe(false);
+    expect(b.vsTargetPpg).toBeCloseTo(b.anchorEsdPpg - 16.5, 9);
+  });
+
+  it("belowTarget is only true when the anchor ESD is under the target", () => {
+    expect(r.balancedWithDp.belowTarget).toBe(false);
+    expect(isBelowTarget(16.49, 16.5)).toBe(true);
+    expect(isBelowTarget(16.5, 16.5)).toBe(false);
+    expect(isBelowTarget(16.58, 16.5)).toBe(false);
+  });
+
+  it("nearFit reads the FIT input: within 0.2 ppg of it (or above), null with no FIT", () => {
+    // FIT 17.5 in the case: 16.575 is 0.925 below it.
+    expect(r.balancedWithDp.nearFit).toBe(false);
+    expect(calculate({ ...TAPERED, fit: 16.7 }).balancedWithDp.nearFit).toBe(true);
+    expect(calculate({ ...TAPERED, fit: 16.9 }).balancedWithDp.nearFit).toBe(false);
+    expect(calculate({ ...TAPERED, fit: "" }).balancedWithDp.nearFit).toBeNull();
+    expect(isNearFit(17.3, 17.5)).toBe(true);
+    expect(isNearFit(17.29, 17.5)).toBe(false);
+    expect(isNearFit(17.6, 17.5)).toBe(true);
+    expect(isNearFit(17.3, Number.NaN)).toBeNull();
+  });
+
   it("the old uniform cap would have placed the same pill 1,700 ft too tall", () => {
     const uniform = r.totalPillVol / (LINER_ANN + STRING);
     expect(uniform).toBeGreaterThan(6600);
   });
 
-  it("equalize converts the dump to height at the casing cap where the pill top is", () => {
+  it("the dump is the annulus volume of the added height, at the casing cap where the pill top is", () => {
     const gain = r.minHeightWithDp - r.heightPillNoDp;
     expect(gain).toBeGreaterThan(0);
     expect(gain * CASING_ANN).toBeCloseTo(r.equalizeDumpBbl, 3);
@@ -255,5 +290,81 @@ describe("balanced state with DP", () => {
     const segs = taperedSegments(GEOM);
     const annulus = pillVolumeOfHeight(segs, r.minHeightWithDp, "annulus");
     expect(annulus + r.remainingKmwInDp).toBeCloseTo(r.totalPillVol, 3);
+  });
+});
+
+describe("annularAtSpot / kmwRoomWithPipe use the stacked column", () => {
+  it("tapered: liner annulus between spot and hanger plus larger casing above", () => {
+    const r = calculate(TAPERED);
+    expect(r.annularAtSpot).toBeCloseTo(2040 * LINER_ANN + 10137 * CASING_ANN, 6);
+    expect(r.kmwRoomWithPipe).toBe(Math.round(r.annularAtSpot + STRING * 12177));
+  });
+
+  it("plain: unchanged casing + open hole sum", () => {
+    const r = calculate({ ...TAPERED, taperedOn: false, idCasing: CASING_ID });
+    expect(r.annularAtSpot).toBeCloseTo(12177 * CASING_ANN, 6);
+  });
+});
+
+/** Plain (non-tapered) Case A run for the step-down checks. */
+const PLAIN: WellInputs = { ...TAPERED, taperedOn: false, idCasing: CASING_ID };
+
+describe("volume-based step-down in plain and slug runs", () => {
+  it("plain: every step drops by the height its own volume places; a short step drops less", () => {
+    const r = calculate(PLAIN);
+    const rows = buildSchedule(PLAIN, r, "noSlug").rows;
+    const g = (18.5 - 15.6) * 0.052;
+    rows.forEach((row) => {
+      const ann = Math.min(Math.max(0, row.volume - r.drillStringVolAtSpot), Math.max(r.requiredVolAnnulus, r.correctedPillVol));
+      expect(row.staticSbp).toBeCloseTo(Math.max(0, r.staticStrippingPressure - (g * ann) / CASING_ANN), 6);
+    });
+    const full = (30 / CASING_ANN) * g;
+    const short = rows.findIndex((row, i) => i > 0 && row.volume - rows[i - 1].volume < 29.9 && row.staticSbp > 0);
+    expect(short).toBeGreaterThan(0);
+    const drop = rows[short - 1].staticSbp - rows[short].staticSbp;
+    expect(drop).toBeLessThan(full - 1);
+    expect(drop).toBeCloseTo(((rows[short].volume - rows[short - 1].volume) / CASING_ANN) * g, 6);
+  });
+
+  it("slug: no annulus drop until the string volume is pumped, then the same height logic", () => {
+    const i: WellInputs = { ...PLAIN, pillMode: "withSlug" };
+    const r = calculate(i);
+    const rows = buildSchedule(i, r, "withSlug").rows;
+    const g = (18.5 - 15.6) * 0.052;
+    expect(r.slugPsiEquivalent).toBe(0);
+    rows.forEach((row) => {
+      const ann = Math.min(Math.max(0, row.volume - r.drillStringVolAtSpot), Math.max(r.requiredVolAnnulus, r.correctedPillVol));
+      expect(row.staticSbp).toBeCloseTo(Math.max(0, r.staticStrippingPressure - (g * ann) / CASING_ANN), 6);
+    });
+    expect(rows[1].staticSbp).toBe(r.staticStrippingPressure);
+  });
+});
+
+describe("dynamic overcapacity is returned, not clamped silently", () => {
+  it("reports psi over target and the gpm of the step; Open Choke rows carry it", () => {
+    const r = calculate(PLAIN);
+    const sched = buildSchedule(PLAIN, r, "noSlug");
+    const over = sched.rows.filter((row) => row.targetExceeded);
+    expect(over.length).toBeGreaterThan(0);
+    for (const row of over) {
+      expect(row.dynamicSbpRequired).toBeLessThan(0);
+      expect(row.targetExceeded?.psi).toBeCloseTo(-row.dynamicSbpRequired, 9);
+      expect(row.targetExceeded?.gpm).toBe(row.flow);
+      expect(row.sbp).toBe("Open Choke");
+    }
+    for (const row of sched.rows.filter((x) => !x.targetExceeded)) {
+      expect(row.dynamicSbpRequired).toBeGreaterThanOrEqual(0);
+    }
+    const worst = Math.max(...over.map((row) => row.targetExceeded!.psi));
+    expect(sched.targetExceeded?.psi).toBe(worst);
+    expect(sched.targetExceeded?.gpm).toBeGreaterThan(0);
+  });
+
+  it("is null when the target is never exceeded", () => {
+    // A larger initial differential (lower SafeVision ECD) leaves room for the whole pill.
+    const i: WellInputs = { ...PLAIN, safevisionNoSlug: 15.5 };
+    const sched = buildSchedule(i, calculate(i), "noSlug");
+    expect(sched.targetExceeded).toBeNull();
+    expect(sched.rows.every((row) => row.targetExceeded === null)).toBe(true);
   });
 });

@@ -1,5 +1,5 @@
 import { asNum, floorTo, isNum, nonNegative, safeDiv } from "@/lib/utils";
-import { annulusPillVolumeAt, pillHeightOfVolume, staticSbpAtAnnulusPill, taperedColumnFromInputs } from "./tapered-column";
+import { annulusPillVolumeAt, pillColumnFromInputs, pillHeightOfVolume, staticSbpAtAnnulusPill } from "./tapered-column";
 import type { CalcResults, PillMode, ScheduleResult, ScheduleRow, WellInputs } from "./types";
 
 function productionFlowLadder(
@@ -28,6 +28,7 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
   if (results.depthBlock) {
     return {
       rows: [],
+      targetExceeded: null,
       mode: activeMode,
       heavyVolume: Number.NaN,
       finalVolume: Number.NaN,
@@ -59,6 +60,7 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
 
   const empty: ScheduleResult = {
     rows: [],
+    targetExceeded: null,
     mode: activeMode,
     heavyVolume,
     finalVolume,
@@ -100,21 +102,39 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
       : Math.min(resolution, finalVolume);
   let volume = Math.min(withSlug ? slugInitial : noSlugInitial, finalVolume);
 
-  // Tapered, no slug: SBP follows the pill HEIGHT in the annulus, from the cumulative annulus
-  // volume (liner annulus cap up to the hanger, larger casing cap above), not a fixed psi/step.
-  const taperedSegs = !withSlug ? taperedColumnFromInputs(inputs) : null;
+  // SBP follows the pill HEIGHT in the annulus. Each row converts its cumulative annulus volume
+  // (volume pumped less the string volume, capped at the annulus share of the pill) to height with
+  // the capacity at the pill top: liner / casing / open hole stacked from the spot, never one flat
+  // psi-per-step. A short last step therefore drops only what it actually places. The slug only
+  // changes the string side (string volume, start value), so the annulus logic is the same.
+  const column = pillColumnFromInputs(inputs);
   const gradientPsiPerFt = (kmw - currentMw) * 0.052;
   const stringVolBbl = nonNegative(results.drillStringVolAtSpot);
-  const annulusPillBbl = nonNegative(results.requiredVolAnnulus);
+  const annulusPillBbl = nonNegative(
+    results.bblBackfill > 0
+      ? results.correctedPillVol
+      : Math.max(results.requiredVolAnnulus, isNum(results.correctedPillVol) ? results.correctedPillVol : 0),
+  );
   const useVolumeSbp =
-    taperedSegs !== null && isNum(gradientPsiPerFt) && isNum(stringVolBbl) && isNum(annulusPillBbl);
+    column !== null && isNum(gradientPsiPerFt) && isNum(stringVolBbl) && isNum(annulusPillBbl);
+  const placedHeightAt = (pumpedBbl: number): number =>
+    useVolumeSbp && column
+      ? pillHeightOfVolume(column, annulusPillVolumeAt(pumpedBbl, stringVolBbl, annulusPillBbl), "annulus")
+      : Number.NaN;
+  // Dynamic SBP at annulus-empty, from step 2 on.
+  const baseSbp =
+    withSlug && !results.slugFits ? results.pressureDifferentialSlug : results.pressureDifferential;
+  const flatDecrement = (from: number) =>
+    from > results.resolutionPressureGain ? Math.max(from - results.resolutionPressureGain, 50) : 50;
 
   const rows: ScheduleRow[] = [];
   let hiddenSbp = withSlug ? results.pressureDifferentialSlug : results.pressureDifferential;
+  const initialHidden = hiddenSbp;
   let priorStatic = Number.NaN;
   const hiddenTrace: number[] = [];
 
   for (let step = 1; step <= 80; step += 1) {
+    const prevVolume = rows.length ? rows[rows.length - 1].volume : 0;
     let sbp: number | "Open Choke" = "Open Choke";
     if (step === 1 && hiddenSbp > 0) {
       sbp = hiddenSbp;
@@ -124,25 +144,22 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
       hiddenSbp = results.pressureDifferential;
       if (hiddenSbp > 0) sbp = hiddenSbp;
     } else if (step > 2 && hiddenSbp > 50) {
-      if (useVolumeSbp && taperedSegs) {
-        // SBP for this row = initial differential less the pill height placed by the prior row's volume.
-        const prevAnnulus = annulusPillVolumeAt(rows[rows.length - 1].volume, stringVolBbl, annulusPillBbl);
-        const placedFt = pillHeightOfVolume(taperedSegs, prevAnnulus, "annulus");
-        hiddenSbp = Math.max(results.pressureDifferential - gradientPsiPerFt * placedFt, 50);
-      } else {
-        hiddenSbp =
-          hiddenSbp > results.resolutionPressureGain
-            ? Math.max(hiddenSbp - results.resolutionPressureGain, 50)
-            : 50;
-      }
+      hiddenSbp = useVolumeSbp
+        ? Math.max(baseSbp - gradientPsiPerFt * placedHeightAt(prevVolume), 50)
+        : flatDecrement(hiddenSbp);
       sbp = hiddenSbp;
     } else if (withSlug && step === 2 && hiddenSbp > 50) {
-      hiddenSbp =
-        hiddenSbp > results.resolutionPressureGain
-          ? Math.max(hiddenSbp - results.resolutionPressureGain, 50)
-          : 50;
+      hiddenSbp = useVolumeSbp
+        ? Math.max(baseSbp - gradientPsiPerFt * placedHeightAt(prevVolume), 50)
+        : flatDecrement(hiddenSbp);
       sbp = hiddenSbp;
     }
+    // Required dynamic SBP before the 50 psi floor. Negative: target exceeded with the choke open.
+    const dynamicSbpRequired = useVolumeSbp
+      ? (step === 1 ? initialHidden : baseSbp) - (step === 1 ? 0 : gradientPsiPerFt * placedHeightAt(prevVolume))
+      : typeof sbp === "number"
+        ? sbp
+        : hiddenSbp;
 
     const numericHidden = typeof sbp === "number" ? sbp : 0;
     hiddenTrace.push(typeof sbp === "number" ? sbp : hiddenSbp <= 50 ? 50 : hiddenSbp);
@@ -152,10 +169,15 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
     if (slugOffset > 0) {
       if (step === 1) staticSbp = Math.max(0, results.staticStrippingPressure - slugOffset);
       else if (step === 2) staticSbp = Math.max(0, results.staticStrippingPressure - slugOffset * 2);
-      else staticSbp = Math.max(0, priorStatic - results.resolutionPressureGain - slugOffset);
-    } else if (useVolumeSbp && taperedSegs) {
+      else {
+        const dropPsi = useVolumeSbp
+          ? gradientPsiPerFt * (placedHeightAt(volume) - placedHeightAt(prevVolume))
+          : results.resolutionPressureGain;
+        staticSbp = Math.max(0, priorStatic - dropPsi - slugOffset);
+      }
+    } else if (useVolumeSbp && column) {
       staticSbp = staticSbpAtAnnulusPill(
-        taperedSegs,
+        column,
         annulusPillVolumeAt(volume, stringVolBbl, annulusPillBbl),
         results.staticStrippingPressure,
         gradientPsiPerFt,
@@ -180,6 +202,8 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
       sbp: typeof sbp === "number" && sbp <= 50 && step > 2 && numericHidden <= 50 && hiddenSbp <= 50 && sbp === 50
         ? 50
         : sbp,
+      dynamicSbpRequired,
+      targetExceeded: null,
       flow: initialFlow,
       volume,
       strokes: safeDiv(volume, pumpDisp),
@@ -226,6 +250,14 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
     });
   }
 
+  // Target exceeded: required dynamic SBP below 0 means the target is over even with the choke open.
+  rows.forEach((row) => {
+    row.targetExceeded =
+      isNum(row.dynamicSbpRequired) && row.dynamicSbpRequired < 0
+        ? { psi: -row.dynamicSbpRequired, gpm: row.flow }
+        : null;
+  });
+
   // Trim trailing rows that repeat the final volume (Excel "hide red cells")
   const lastIdx = rows.findIndex((r, i) => i > 0 && r.volume >= finalVolume - 1e-9);
   const trimmed = lastIdx >= 0 ? rows.slice(0, lastIdx + 1) : rows;
@@ -240,8 +272,15 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
   });
 
   const last = trimmed.at(-1);
+  let worst: ScheduleResult["targetExceeded"] = null;
+  for (const row of trimmed) {
+    if (row.targetExceeded && (!worst || row.targetExceeded.psi > worst.psi)) {
+      worst = { ...row.targetExceeded, step: row.step };
+    }
+  }
   return {
     rows: trimmed,
+    targetExceeded: worst,
     mode: activeMode,
     heavyVolume,
     finalVolume,

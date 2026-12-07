@@ -10,6 +10,7 @@ import {
 } from "@/lib/utils";
 import { TRIP_TABLES, tripTableKey } from "./tables";
 import {
+  pillColumnFromInputs,
   pillVolumeOfHeight,
   taperedGeometryError,
   taperedGeometryFromInputs,
@@ -250,8 +251,12 @@ export function calcCapacitiesAndRoom(inputs: WellInputs): WellCaps {
   const volumeBelowShoe = drillStringOpenHole * openHoleCap;
   const casingVolAtSpot =
     spotMd <= casingMd ? casingCap * spotMd : casingCap * casingMd - volumeBelowShoe;
-  const annularAtSpot =
-    spotMd <= casingMd
+  // Stacked from the spot: tapered liner/casing, or casing + open hole. Never one uniform cap
+  // for a tapered well. Falls back to the legacy sum only when the column cannot be built.
+  const column = pillColumnFromInputs(inputs);
+  const annularAtSpot = column
+    ? pillVolumeOfHeight(column, spotMd, "annulus")
+    : spotMd <= casingMd
       ? annularCap * spotMd
       : annularCap * (spotMd - drillStringOpenHole) + annularBelowShoe * drillStringOpenHole;
   const dsVolUnrounded = drillStringCap * spotMd;

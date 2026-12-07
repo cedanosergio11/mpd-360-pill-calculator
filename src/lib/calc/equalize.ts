@@ -35,13 +35,6 @@ export type EqualizeInput = {
   pipeKmwVolume: number;
   pipeChaseVolume?: number;
   annularHeightMd: number;
-  /**
-   * Piecewise annulus (tapered): pill volume <-> height, stacked from the bit. When both are
-   * given they replace the single `annularBblFt` capacity, so a dump that lands in the larger
-   * casing is not converted to height at the liner rate.
-   */
-  annulusVolumeOfHeight?: (heightFt: number) => number;
-  annulusHeightOfVolume?: (volumeBbl: number) => number;
 };
 
 export type EqualizeResult = {
@@ -70,19 +63,9 @@ function pDpOf(pipeVol: number, input: EqualizeInput) {
   );
 }
 
-/** Annulus pill height (ft) after `dump` bbl of KMW leave the bit into the annulus. */
-function annulusHeightAfterDump(dump: number, input: EqualizeInput): number {
-  const { annulusVolumeOfHeight: volOf, annulusHeightOfVolume: heightOf } = input;
-  if (volOf && heightOf) {
-    const h = heightOf(volOf(input.annularHeightMd) + dump);
-    return Number.isFinite(h) ? h : input.annularHeightMd;
-  }
-  return input.annularHeightMd + (input.annularBblFt > 0 ? dump / input.annularBblFt : 0);
-}
-
 function pAnnOf(dump: number, input: EqualizeInput) {
   const bitTvd = Math.max(0, input.tvdOf(input.bitMd));
-  const height = annulusHeightAfterDump(dump, input);
+  const height = input.annularHeightMd + (input.annularBblFt > 0 ? dump / input.annularBblFt : 0);
   return (
     ATMOSPHERIC_PSI +
     input.baseMw * PSI_PER_PPG_FT * bitTvd +
@@ -101,14 +84,11 @@ export function equalizeFloatAirCap(input: EqualizeInput): EqualizeResult {
   }
   const dumpBbl = (lo + hi) / 2;
   const remainingPipeKmw = Math.max(0, input.pipeKmwVolume - dumpBbl);
-  const equalizedAnnularHeightMd = annulusHeightAfterDump(dumpBbl, input);
+  const equalizedAnnularHeightMd =
+    input.annularHeightMd + (input.annularBblFt > 0 ? dumpBbl / input.annularBblFt : 0);
   const hMd = input.boreBblFt > 0 ? remainingPipeKmw / input.boreBblFt : 0;
   const chaseH = input.boreBblFt > 0 ? Math.max(0, input.pipeChaseVolume ?? 0) / input.boreBblFt : 0;
-  const heightGainFt =
-    input.annulusVolumeOfHeight && input.annulusHeightOfVolume
-      ? equalizedAnnularHeightMd - input.annularHeightMd
-      : dumpBbl / Math.max(input.annularBblFt, 1e-9);
-  const extraPsi = (input.kmw - input.baseMw) * PSI_PER_PPG_FT * Math.max(0, heightGainFt);
+  const extraPsi = (input.kmw - input.baseMw) * PSI_PER_PPG_FT * Math.max(0, dumpBbl / Math.max(input.annularBblFt, 1e-9));
   return {
     dumpBbl,
     remainingPipeKmw,

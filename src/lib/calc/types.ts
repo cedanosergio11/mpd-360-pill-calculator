@@ -99,6 +99,37 @@ export interface TaperedResults {
   mudInDp: number;
 }
 
+/**
+ * Balanced state with DP in the hole: "Balanced after U-tube (string open)". Condition: the
+ * string is open, so the KMW column in the string and in the annulus settle to the same height
+ * and the pill volume is conserved. Pill interval assumed vertical (TVD = MD).
+ */
+export interface BalancedWithDp {
+  /** UI label for this state. */
+  label: "Balanced after U-tube (string open)";
+  /** Pill column height, ft (same in annulus and string). */
+  heightFt: number;
+  /** Top of the pill, ft MD (spot depth minus height; 0 when it reaches surface). */
+  topMdFt: number;
+  /** True when the balanced pill reaches surface (topMdFt clamped to 0). */
+  reachesSurface: boolean;
+  /** ESD at the anchor with the pill balanced, ppge. */
+  anchorEsdPpg: number;
+  /** anchorEsdPpg minus desired EMW, ppge. Over target alone is not a warning. */
+  vsTargetPpg: number;
+  /** Anchor ESD is under the target EMW (underbalanced direction): tint red. */
+  belowTarget: boolean;
+  /**
+   * Anchor ESD is within 0.2 ppg of the FIT EMW input (or above it): tint amber.
+   * Null when no FIT is entered. The FIT is the `fit` input, never a constant.
+   */
+  nearFit: boolean | null;
+  /** KMW that moves from the string into the annulus to reach this state, bbl. */
+  dumpBbl: number;
+  /** KMW left in the string in this state, bbl. */
+  remainingKmwInDp: number;
+}
+
 export interface CalcResults {
   masp: number;
   initialApl: number;
@@ -157,6 +188,8 @@ export interface CalcResults {
   totalPillVolAtSpotNoSlug: number;
   totalPillVolAtSpotWithSlug: number;
   topOfPillWithDp: number | "Surface";
+  /** Primary with-DP result. `topOfPillWithDp`, `minHeightWithDp`, `anchorPointEsd` etc. come from this. */
+  balancedWithDp: BalancedWithDp;
   topOfPillNoDp: number;
   drillStringPillHeight: number;
   topOfPillInsideDp: number;
@@ -172,8 +205,20 @@ export interface CalcResults {
   depthBlock: DepthBlock | null;
 }
 
+/** Dynamic SBP cannot hold the target even with the choke open. */
+export interface TargetExceeded {
+  /** psi above target with the choke fully open (required SBP below 0). */
+  psi: number;
+  /** Flow rate of that step, gpm. */
+  gpm: number;
+}
+
 export interface ScheduleRow {
   step: number;
+  /** Required dynamic SBP before the 50 psi floor / open choke, psi. Negative means target exceeded. */
+  dynamicSbpRequired: number;
+  /** Set when dynamicSbpRequired < 0: "target exceeded by psi at gpm". */
+  targetExceeded: TargetExceeded | null;
   sbp: number | "Open Choke";
   flow: number;
   volume: number;
@@ -186,6 +231,8 @@ export interface ScheduleRow {
 
 export interface ScheduleResult {
   rows: ScheduleRow[];
+  /** Worst row (largest psi) with its step, or null. */
+  targetExceeded: (TargetExceeded & { step: number }) | null;
   mode: PillMode;
   heavyVolume: number;
   finalVolume: number;

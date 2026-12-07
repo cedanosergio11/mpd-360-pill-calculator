@@ -172,3 +172,44 @@ export function taperedColumnFromInputs(inputs: WellInputs): AnnulusSegment[] | 
   const g = taperedGeometryFromInputs(inputs);
   return taperedGeometryError(g) ? null : taperedSegments(g);
 }
+
+/**
+ * Plain (non-tapered) column stacked from the spot: open hole below the casing shoe (only when
+ * the spot is there), then casing up to surface. Same capacities as the legacy no-DP math.
+ */
+export function uniformSegments(g: {
+  spotMd: number;
+  casingMd: number;
+  openHoleDia: number;
+  idCasing: number;
+  odDp: number;
+}): AnnulusSegment[] | null {
+  const ok = [g.spotMd, g.idCasing, g.odDp].every((v) => isNum(v) && v > 0);
+  if (!ok || g.idCasing <= g.odDp) return null;
+  const out: AnnulusSegment[] = [];
+  const push = (kind: AnnulusSegment["kind"], lengthFt: number, id: number) =>
+    out.push({ kind, lengthFt, boreBblFt: capBblFt(id), annulusBblFt: annularBblFt(id, g.odDp) });
+  if (isNum(g.casingMd) && g.spotMd > g.casingMd) {
+    if (!isNum(g.openHoleDia) || g.openHoleDia <= g.odDp) return null;
+    push("openHole", g.spotMd - g.casingMd, g.openHoleDia);
+    push("casing", g.casingMd, g.idCasing);
+  } else {
+    push("casing", g.spotMd, g.idCasing);
+  }
+  return out;
+}
+
+/**
+ * Annulus column for the loaded inputs, stacked from the spot: tapered geometry when the
+ * trigger is on, else casing / open hole. Null when the inputs cannot describe a column.
+ */
+export function pillColumnFromInputs(inputs: WellInputs): AnnulusSegment[] | null {
+  if (inputs.taperedOn === true) return taperedColumnFromInputs(inputs);
+  return uniformSegments({
+    spotMd: asNum(inputs.spotMd),
+    casingMd: asNum(inputs.casingMd),
+    openHoleDia: asNum(inputs.openHoleDia),
+    idCasing: asNum(inputs.idCasing),
+    odDp: asNum(inputs.odDp),
+  });
+}
