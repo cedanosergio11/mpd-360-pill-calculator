@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { APL_FLOW_EXPONENT, aplAtFlow } from "./apl-flow";
+import { APL_FLOW_EXPONENT, PILL_IN_PLACE_NOTE, aplAtFlow } from "./apl-flow";
 import { calculate, collectWarnings } from "./engine";
 import { EMPTY_INPUTS } from "./examples";
 import { buildSchedule, CHOKE_CONTROL_FLOOR_PSI } from "./schedule";
@@ -217,15 +217,16 @@ describe("static SBP step-down follows pill height", () => {
       expect(row.aplPsi).toBeCloseTo(apl, 9);
       expect(row.dynamicSbpRequired).toBeCloseTo(row.staticSbp - apl, 9);
     }
-    // Step 3 (60 bbl annulus, 300 gpm) is still just above the floor.
+    // Steps 1–3 stay at 300 gpm with required above the floor. Step 4 (90 bbl / 268 psi)
+    // is solved down so required holds the 50 psi floor; it is not an overshoot.
+    expect(sched.rows[2].flow).toBe(300);
     expect(sched.rows[2].dynamicSbpRequired).toBeGreaterThan(50);
-    // Step 4 is the 90 bbl / 268 psi static row: first overshoot at 300 gpm.
     const row4 = sched.rows[3];
     expect(row4.volume).toBeCloseTo(263, 2);
     expect(Math.round(row4.staticSbp)).toBe(268);
-    expect(row4.flow).toBe(300);
-    expect(row4.dynamicSbpRequired).toBeLessThan(0);
-    expect(row4.targetExceeded?.psi).toBeCloseTo(-row4.dynamicSbpRequired, 9);
+    expect(row4.flow).toBeCloseTo(250, 0);
+    expect(row4.dynamicSbpRequired).toBeCloseTo(50, 6);
+    expect(row4.targetExceeded).toBeNull();
   });
 });
 
@@ -349,15 +350,19 @@ describe("volume-based step-down in plain and slug runs", () => {
 
 describe("dynamic overcapacity is returned, not clamped silently", () => {
   it("reports psi over target and the gpm of the step; Open Choke rows carry it", () => {
-    const r = calculate(PLAIN);
-    const sched = buildSchedule(PLAIN, r, "noSlug");
+    // With the solved ladder, rows that can meet the floor sit at 50 psi. A below-floor
+    // row appears when the solved rate is below the user minimum (Case A step 7 at 80 gpm).
+    const i: WellInputs = { ...TAPERED, minFlowGpm: 80 };
+    const r = calculate(i);
+    const sched = buildSchedule(i, r, "noSlug");
     const over = sched.rows.filter((row) => row.targetExceeded);
     expect(over.length).toBeGreaterThan(0);
     for (const row of over) {
       expect(row.dynamicSbpRequired).toBeLessThan(0);
       expect(row.targetExceeded?.psi).toBeCloseTo(-row.dynamicSbpRequired, 9);
       expect(row.targetExceeded?.gpm).toBe(row.flow);
-      expect(row.sbp).toBe("Open Choke");
+      if (row.pillInPlace) expect(row.sbp).toBe(0);
+      else expect(row.sbp).toBe("Open Choke");
     }
     for (const row of sched.rows.filter((x) => !x.targetExceeded)) {
       expect(row.dynamicSbpRequired).toBeGreaterThanOrEqual(0);
@@ -382,8 +387,11 @@ describe("dynamic overcapacity is returned, not clamped silently", () => {
 
 describe("belowChokeFloor: required SBP in [0, floor)", () => {
   it("flags a row when required SBP is below the control floor but not below 0", () => {
-    const r = calculate(PLAIN);
-    const sched = buildSchedule(PLAIN, r, "noSlug");
+    // With the solved ladder, rows that can meet the floor sit at 50 psi. A below-floor
+    // row appears when the solved rate is below the user minimum (Case A step 7 at 80 gpm).
+    const i: WellInputs = { ...TAPERED, minFlowGpm: 80 };
+    const r = calculate(i);
+    const sched = buildSchedule(i, r, "noSlug");
     const below = sched.rows.filter((row) => row.belowChokeFloor);
     const over = sched.rows.filter((row) => row.targetExceeded);
     expect(below.length).toBeGreaterThan(0);
@@ -405,13 +413,23 @@ describe("belowChokeFloor: required SBP in [0, floor)", () => {
 
 describe("production flow ladder uses each step's actual height", () => {
   it("Case A tapered: after the hanger the cut is gentler than the old liner-rate factor", () => {
-    // Ladder cuts are chosen from pass-1 hidden SBP (required at the initial 300 gpm).
-    // Required now uses this row's static, so hidden hits the 50 psi floor at the 90 bbl
-    // row (step 4). The cut therefore starts at step 5. (5f02016 used the previous
-    // row's volume, which delayed the floor by one step and gave 300×5 then 280/230/190.)
+    // Each row is solved from its own static: q = 300 × ((static − 50) / APL0)^(1/1.8),
+    // capped at 300. The last row (static 0) cannot meet the floor; with the default
+    // min flow of 0 it keeps the previous row's rate.
     const r = calculate(TAPERED);
-    const flows = buildSchedule(TAPERED, r, "noSlug").rows.map((row) => row.flow);
-    expect(flows).toEqual([300, 300, 300, 300, 250, 240, 200, 160]);
+    const sched = buildSchedule(TAPERED, r, "noSlug");
+    const flows = sched.rows.map((row) => row.flow);
+    expect(flows[0]).toBe(300);
+    expect(flows[1]).toBe(300);
+    expect(flows[2]).toBe(300);
+    expect(flows[3]).toBeCloseTo(250, 0);
+    expect(flows[4]).toBeCloseTo(236, 0);
+    expect(flows[5]).toBeCloseTo(169.5, 0);
+    expect(flows[6]).toBeCloseTo(67, 0);
+    expect(flows[7]).toBeCloseTo(flows[6], 9);
+    expect(sched.rows[7].pillInPlace).toBe(true);
+    expect(sched.rows.slice(0, 7).every((row) => !row.pillInPlace)).toBe(true);
+    expect(sched.rows.every((row) => !row.heldAtMinFlow)).toBe(true);
   });
 });
 
@@ -419,16 +437,82 @@ describe("first vs worst over-target (Case A tapered)", () => {
   it("keeps targetExceeded as the worst row and firstTargetExceeded as the first step over", () => {
     const r = calculate(TAPERED);
     const sched = buildSchedule(TAPERED, r, "noSlug");
-    // First overshoot is the 90 bbl / 268 psi static row: step 4, ~36 psi at 300 gpm.
-    // Worst is the last row (static 0 at the ladder flow of 160 gpm): overshoot = APL(160) ≈ 98 psi.
-    expect(sched.firstTargetExceeded?.step).toBe(4);
-    expect(sched.firstTargetExceeded?.psi).toBeCloseTo(36, 0);
-    expect(sched.firstTargetExceeded?.gpm).toBe(300);
+    // Rows that can meet the floor are solved to required = 50, so they are not over.
+    // The only overshoot is the pill-in-place row (static 0): overshoot = APL at the
+    // last controllable flow. It stays in targetExceeded so the UI can word it via pillInPlace.
     expect(sched.rows[3].volume).toBeCloseTo(263, 2); // 173 string + 90 annulus
     expect(Math.round(sched.rows[3].staticSbp)).toBe(268);
+    expect(sched.rows[3].targetExceeded).toBeNull();
+    expect(sched.firstTargetExceeded?.step).toBe(8);
     expect(sched.targetExceeded?.step).toBe(8);
     expect(sched.targetExceeded?.psi).toBeCloseTo(sched.rows[7].aplPsi, 9);
-    expect(sched.targetExceeded?.gpm).toBe(160);
+    expect(sched.targetExceeded?.gpm).toBeCloseTo(sched.rows[6].flow, 9);
+    expect(sched.rows[7].pillInPlace).toBe(true);
+    expect(sched.rows[7].note).toBe(PILL_IN_PLACE_NOTE);
     expect(Math.round(sched.rows[7].staticSbp)).toBe(0);
+  });
+});
+
+describe("solved ladder, pill-in-place, resolution, and min flow (Case A tapered)", () => {
+  const r = calculate(TAPERED);
+  const sched = buildSchedule(TAPERED, r, "noSlug");
+
+  it("returns 172 psi in the liner and about 88 psi above the hanger for a 30 bbl step", () => {
+    // Annulus 0 and 30 bbl: top still in the liner. 60 bbl is already past the hanger (~53.5 bbl).
+    expect(sched.rows[0].resolutionPsi).toBeCloseTo(172, 0);
+    expect(sched.rows[1].resolutionPsi).toBeCloseTo(172, 0);
+    expect(sched.rows[0].resolutionFt).toBeCloseTo(1143, 0);
+    expect(sched.rows[2].resolutionPsi).toBeCloseTo(88, 0);
+    expect(sched.rows[7].resolutionPsi).toBeCloseTo(88, 0);
+    // Engine-level fields stay the first-row (start-of-column) value.
+    expect(r.resolutionPressureGain).toBeCloseTo(sched.rows[0].resolutionPsi, 9);
+    expect(r.resolutionHeightGain).toBeCloseTo(sched.rows[0].resolutionFt, 9);
+  });
+
+  it("reports anchor EMW and FIT margin on every row; only the last row is over", () => {
+    for (const row of sched.rows) {
+      expect(row.anchorEmwPpg).toBeGreaterThan(16);
+      expect(row.fitMarginPpg).not.toBeNull();
+    }
+    // Rows holding the floor sit at the target.
+    for (const row of sched.rows.filter((x) => !x.pillInPlace)) {
+      if (row.dynamicSbpRequired >= 0) {
+        expect(row.anchorEmwPpg).toBeCloseTo(16.5, 6);
+        expect(row.fitMarginPpg).toBeCloseTo(17.5 - 16.5, 6);
+      }
+    }
+    const last = sched.rows[7];
+    const overshoot = last.aplPsi; // static 0
+    expect(last.anchorEmwPpg).toBeCloseTo(16.5 + overshoot / (0.052 * 14595), 9);
+    expect(last.fitMarginPpg).toBeCloseTo(17.5 - last.anchorEmwPpg, 9);
+    expect(last.fitMarginPpg).toBeGreaterThan(0.2);
+  });
+
+  it("is null for FIT margin when FIT is blank", () => {
+    const i = { ...TAPERED, fit: "" as const };
+    const s = buildSchedule(i, calculate(i), "noSlug");
+    expect(s.rows.every((row) => row.fitMarginPpg === null)).toBe(true);
+  });
+
+  it("clamps to minFlowGpm, flags heldAtMinFlow, and marks the row over when required goes negative", () => {
+    const i = { ...TAPERED, minFlowGpm: 80 };
+    const s = buildSchedule(i, calculate(i), "noSlug");
+    const step7 = s.rows[6];
+    const last = s.rows[7];
+    expect(step7.heldAtMinFlow).toBe(true);
+    expect(step7.flow).toBe(80);
+    // At 80 gpm, required is still positive (~42 psi) — below the 50 psi floor, not over target.
+    expect(step7.dynamicSbpRequired).toBeGreaterThan(0);
+    expect(step7.dynamicSbpRequired).toBeLessThan(50);
+    expect(step7.belowChokeFloor).not.toBeNull();
+    expect(step7.targetExceeded).toBeNull();
+    expect(last.heldAtMinFlow).toBe(true);
+    expect(last.flow).toBe(80);
+    expect(last.pillInPlace).toBe(true);
+    expect(last.dynamicSbpRequired).toBeLessThan(0);
+    expect(last.targetExceeded).not.toBeNull();
+    expect(s.firstTargetExceeded?.step).toBe(last.step);
+    expect(s.targetExceeded?.step).toBe(last.step);
+    expect(s.firstBelowChokeFloor?.step).toBe(step7.step);
   });
 });

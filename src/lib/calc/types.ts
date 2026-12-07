@@ -37,6 +37,8 @@ export interface WellInputs {
 
   desiredResolution: number | "";
   initialFlowRate: number | "";
+  /** Minimum circulation rate (gpm). Empty or 0 means no clamp. */
+  minFlowGpm: number | "";
   overbalanceSlug: number | "";
   safevisionNoSlug: number | "";
   topSlugBbl: number | "";
@@ -253,6 +255,20 @@ export interface ScheduleRow {
   staticSbp: number;
   activityNotes: string;
   hiddenSbp: number;
+  /** Dynamic anchor EMW (ppg) at this row's flow: target + overshoot / (0.052 × anchor TVD). */
+  anchorEmwPpg: number;
+  /** FIT − anchorEmwPpg (ppg), or null when there is no FIT input. */
+  fitMarginPpg: number | null;
+  /** True when static SBP is 0: the annulus pill is in place. */
+  pillInPlace: boolean;
+  /** MPGenie pill-in-place label, or null. */
+  note: string | null;
+  /** True when the solved flow was below minFlowGpm and the row is running at the minimum. */
+  heldAtMinFlow: boolean;
+  /** Pressure drop (psi) of one desired-resolution increment at the current pill top. */
+  resolutionPsi: number;
+  /** Height (ft) of one desired-resolution increment at the current pill top. */
+  resolutionFt: number;
 }
 
 export interface ScheduleResult {

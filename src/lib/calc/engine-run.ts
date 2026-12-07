@@ -154,9 +154,9 @@ export function calculate(inputs: WellInputs): CalcResults {
     safevisionNoSlug,
     anchorTvd,
   } = pressures;
-  // Nominal gain of one desired-resolution increment at the start of the stacked column
-  // (first-segment capacity). The schedule and the production flow ladder use each step's
-  // actual height, not these figures.
+  // First-row / start-of-column value: one desired-resolution increment at the first-segment
+  // capacity (liner at the spot for Case A). Per-row rates live on ScheduleRow.resolutionPsi /
+  // resolutionFt at the current pill top.
   const column = pillColumnFromInputs(inputs);
   const resolutionHeightGain = column
     ? pillHeightOfVolume(column, desiredResolution, "annulus")
@@ -375,6 +375,21 @@ export function collectWarnings(inputs: WellInputs, results: CalcResults): Warni
     warnings.push({
       level: "warn",
       text: "Initial flow rate exceeds the stated max flow rate.",
+    });
+  }
+  if (isNum(n(inputs, "minFlowGpm")) && n(inputs, "minFlowGpm") < 0) {
+    warnings.push({ level: "error", text: "Minimum flow must be 0 or greater." });
+  }
+  if (isNum(n(inputs, "minFlowGpm")) && isNum(n(inputs, "initialFlowRate")) && n(inputs, "minFlowGpm") > n(inputs, "initialFlowRate")) {
+    warnings.push({
+      level: "error",
+      text: "Minimum flow exceeds the initial flow rate.",
+    });
+  }
+  if (isNum(n(inputs, "minFlowGpm")) && isNum(n(inputs, "maxFlowRate")) && n(inputs, "minFlowGpm") > n(inputs, "maxFlowRate")) {
+    warnings.push({
+      level: "warn",
+      text: "Minimum flow exceeds the stated max flow rate.",
     });
   }
   if (isNum(n(inputs, "fit")) && isNum(n(inputs, "desiredEmw")) && n(inputs, "fit") - n(inputs, "desiredEmw") < 0.6) {

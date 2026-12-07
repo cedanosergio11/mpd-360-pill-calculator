@@ -1,4 +1,4 @@
-import { annularBblFt, asNum, capBblFt, isNum } from "@/lib/utils";
+import { annularBblFt, asNum, capBblFt, isNum, safeDiv } from "@/lib/utils";
 import type { WellInputs } from "./types";
 
 /**
@@ -140,6 +140,45 @@ export function annulusPillVolumeAt(
   annulusPillBbl: number,
 ): number {
   return Math.min(Math.max(0, pumpedBbl - stringVolBbl), annulusPillBbl);
+}
+
+
+/** Annulus (or bore) capacity (bbl/ft) at the current pill top for `volumeBbl`. */
+export function capAtAnnulusVolume(
+  segs: AnnulusSegment[],
+  volumeBbl: number,
+  kind: CapKind = "annulus",
+  stringBblFt = 0,
+): number {
+  if (!isNum(volumeBbl) || segs.length === 0) return Number.NaN;
+  let left = Math.max(0, volumeBbl);
+  for (let i = 0; i < segs.length; i += 1) {
+    const seg = segs[i];
+    const cap = capOf(seg, kind, stringBblFt);
+    if (!(cap > 1e-12)) return Number.NaN;
+    const segVol = seg.lengthFt * cap;
+    // Exactly at a boundary, the next increment is in the next segment.
+    if (i === segs.length - 1 || left < segVol - 1e-12) return cap;
+    left -= segVol;
+  }
+  return Number.NaN;
+}
+
+/**
+ * Pressure and height of one `resolutionBbl` increment at the capacity of the current pill top
+ * (not the piecewise drop of a step that crosses a taper).
+ */
+export function resolutionAtPillTop(
+  segs: AnnulusSegment[],
+  annulusBbl: number,
+  resolutionBbl: number,
+  gradientPsiPerFt: number,
+  kind: CapKind = "annulus",
+): { resolutionFt: number; resolutionPsi: number } {
+  const cap = capAtAnnulusVolume(segs, annulusBbl, kind);
+  const resolutionFt = safeDiv(resolutionBbl, cap);
+  const resolutionPsi = isNum(gradientPsiPerFt) && isNum(resolutionFt) ? gradientPsiPerFt * resolutionFt : Number.NaN;
+  return { resolutionFt, resolutionPsi };
 }
 
 /** Static SBP (psi) with `annulusPillBbl` of KMW in the annulus. Floored at 0. */
