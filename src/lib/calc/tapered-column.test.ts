@@ -556,4 +556,35 @@ describe("solved ladder, pill-in-place, resolution, and min flow (Case A tapered
     expect(s.targetExceeded?.step).toBe(last.step);
     expect(s.firstBelowChokeFloor?.step).toBe(step7.step);
   });
+
+  it("pins the Case A pill-in-place row: lowest allowed flow when a minimum is set, last floor-holding flow when unset", () => {
+    const pill = (min: number | "") => {
+      const i: WellInputs = { ...TAPERED, minFlowGpm: min };
+      const last = buildSchedule(i, calculate(i), "noSlug").rows[7];
+      return last;
+    };
+    const blank = pill("");
+    const zero = pill(0);
+    const at50 = pill(50);
+
+    // Blank: last floor-holding flow (~66.60 gpm), EMW rounds to 16.53.
+    expect(blank.pillInPlace).toBe(true);
+    expect(blank.flow).toBeCloseTo(66.60107031988306, 9);
+    expect(Number(blank.flow.toFixed(2))).toBe(66.6);
+    expect(blank.anchorEmwPpg).toBeCloseTo(16.526638386037053, 9);
+    expect(Number(blank.anchorEmwPpg.toFixed(2))).toBe(16.53);
+    expect(blank.heldAtMinFlow).toBe(false);
+
+    // Entered 0 is the same as blank.
+    expect(zero.flow).toBe(blank.flow);
+    expect(zero.anchorEmwPpg).toBe(blank.anchorEmwPpg);
+    expect(zero.heldAtMinFlow).toBe(false);
+    expect(Number(zero.anchorEmwPpg.toFixed(2))).toBe(16.53);
+
+    // A 50 gpm minimum runs the pill row at 50 gpm (lowest allowed), EMW rounds to 16.52.
+    expect(at50.flow).toBe(50);
+    expect(at50.heldAtMinFlow).toBe(true);
+    expect(at50.anchorEmwPpg).toBeCloseTo(16.515899656456725, 9);
+    expect(Number(at50.anchorEmwPpg.toFixed(2))).toBe(16.52);
+  });
 });
