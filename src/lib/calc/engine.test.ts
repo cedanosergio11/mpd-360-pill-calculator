@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculate } from "./engine";
+import { calculate, collectWarnings } from "./engine";
 import { buildSchedule } from "./schedule";
 import { EXAMPLE_1, EXAMPLE_2, EXAMPLE_3, EXAMPLE_SHALLOW } from "./examples";
 import { round } from "../utils";
@@ -93,6 +93,15 @@ describe("calculate — EXAMPLE 2 at 18.0 ppge", () => {
     expect(round(tight.equalizeDumpBbl, 2)).toBe(42.65);
     expect(round(tight.anchorPointEsd, 2)).toBe(18.44);
     expect(round(tight.remainingKmwInDp, 2)).toBe(155.08);
+    // nearFit is true whenever ESD >= FIT − 0.2, including above FIT. EXAMPLE 2 FIT is 17.1;
+    // 18.44 is also above a 17.5 FIT (MPGenie Case A ruling).
+    expect(tight.balancedWithDp.nearFit).toBe(true);
+    const atFit175 = calculate({ ...EXAMPLE_2, wellName: "Backfill check", desiredEmw: 18, fit: 17.5 });
+    expect(round(atFit175.balancedWithDp.anchorEsdPpg, 2)).toBe(18.44);
+    expect(atFit175.balancedWithDp.nearFit).toBe(true);
+    expect(atFit175.balancedWithDp.reachesSurface).toBe(true);
+    const warnings = collectWarnings({ ...EXAMPLE_2, wellName: "Backfill check", desiredEmw: 18, fit: 17.5 }, atFit175);
+    expect(warnings.some((w) => w.level === "error" && /reaches surface/i.test(w.text))).toBe(true);
   });
 });
 

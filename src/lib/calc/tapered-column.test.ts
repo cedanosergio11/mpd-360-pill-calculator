@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { calculate, collectWarnings } from "./engine";
 import { EMPTY_INPUTS } from "./examples";
-import { buildSchedule } from "./schedule";
+import { buildSchedule, CHOKE_CONTROL_FLOOR_PSI } from "./schedule";
 import { isBelowTarget, isNearFit } from "./balanced";
 import {
   annulusPillVolumeAt,
@@ -358,6 +358,9 @@ describe("dynamic overcapacity is returned, not clamped silently", () => {
     const worst = Math.max(...over.map((row) => row.targetExceeded!.psi));
     expect(sched.targetExceeded?.psi).toBe(worst);
     expect(sched.targetExceeded?.gpm).toBeGreaterThan(0);
+    expect(sched.firstTargetExceeded?.step).toBe(over[0].step);
+    expect(sched.firstTargetExceeded?.psi).toBeCloseTo(over[0].targetExceeded!.psi, 9);
+    expect(sched.firstTargetExceeded?.gpm).toBe(over[0].flow);
   });
 
   it("is null when the target is never exceeded", () => {
@@ -365,6 +368,55 @@ describe("dynamic overcapacity is returned, not clamped silently", () => {
     const i: WellInputs = { ...PLAIN, safevisionNoSlug: 15.5 };
     const sched = buildSchedule(i, calculate(i), "noSlug");
     expect(sched.targetExceeded).toBeNull();
+    expect(sched.firstTargetExceeded).toBeNull();
     expect(sched.rows.every((row) => row.targetExceeded === null)).toBe(true);
+  });
+});
+
+describe("belowChokeFloor: required SBP in [0, floor)", () => {
+  it("flags a row when required SBP is below the control floor but not below 0", () => {
+    const r = calculate(PLAIN);
+    const sched = buildSchedule(PLAIN, r, "noSlug");
+    const below = sched.rows.filter((row) => row.belowChokeFloor);
+    const over = sched.rows.filter((row) => row.targetExceeded);
+    expect(below.length).toBeGreaterThan(0);
+    for (const row of below) {
+      expect(row.dynamicSbpRequired).toBeGreaterThanOrEqual(0);
+      expect(row.dynamicSbpRequired).toBeLessThan(row.belowChokeFloor!.floorPsi);
+      expect(row.belowChokeFloor?.gpm).toBe(row.flow);
+      expect(row.belowChokeFloor?.floorPsi).toBe(CHOKE_CONTROL_FLOOR_PSI);
+      expect(row.targetExceeded).toBeNull();
+    }
+    for (const row of over) expect(row.belowChokeFloor).toBeNull();
+    const lowest = Math.min(...below.map((row) => row.belowChokeFloor!.requiredPsi));
+    expect(sched.belowChokeFloor?.requiredPsi).toBe(lowest);
+    expect(sched.firstBelowChokeFloor?.step).toBe(below[0].step);
+    expect(sched.firstBelowChokeFloor?.requiredPsi).toBe(below[0].belowChokeFloor!.requiredPsi);
+    expect(sched.firstBelowChokeFloor?.gpm).toBe(below[0].flow);
+  });
+});
+
+describe("production flow ladder uses each step's actual height", () => {
+  it("Case A tapered: after the hanger the cut is gentler than the old liner-rate factor", () => {
+    // On 4cb39b7 the ladder used one liner-rate gain (172 psi / 30 bbl) for every cut,
+    // so the flows were 300/300/300/300/300/190/120/70. Past the hanger a 30 bbl step
+    // is only ~88 psi, so the sqrt((APL − gain)/APL) factor is larger and the cuts are 280/230/190.
+    const r = calculate(TAPERED);
+    const flows = buildSchedule(TAPERED, r, "noSlug").rows.map((row) => row.flow);
+    expect(flows).toEqual([300, 300, 300, 300, 300, 280, 230, 190]);
+  });
+});
+
+describe("first vs worst over-target (Case A tapered)", () => {
+  it("keeps targetExceeded as the worst row and firstTargetExceeded as the first step over", () => {
+    const r = calculate(TAPERED);
+    const sched = buildSchedule(TAPERED, r, "noSlug");
+    // First overshoot is step 5: ~36 psi at 300 gpm. Worst is the last row: ~233 psi at 190 gpm.
+    expect(sched.firstTargetExceeded?.step).toBe(5);
+    expect(sched.firstTargetExceeded?.psi).toBeCloseTo(36, 0);
+    expect(sched.firstTargetExceeded?.gpm).toBe(300);
+    expect(sched.targetExceeded?.step).toBe(8);
+    expect(sched.targetExceeded?.psi).toBeCloseTo(233, 0);
+    expect(sched.targetExceeded?.gpm).toBe(190);
   });
 });

@@ -9,10 +9,13 @@ export function isBelowTarget(anchorEsdPpg: number, targetEmwPpge: number): bool
   return isNum(anchorEsdPpg) && isNum(targetEmwPpge) && anchorEsdPpg < targetEmwPpge - 1e-9;
 }
 
-/** Near FIT: FIT - anchor ESD <= 0.2 ppg. Null when the FIT input is not provided. */
+/**
+ * Near FIT: anchor ESD >= FIT − 0.2 ppg, including when ESD is above the FIT.
+ * Null when the FIT input is not provided.
+ */
 export function isNearFit(anchorEsdPpg: number, fitPpge: number): boolean | null {
   if (!isNum(fitPpge) || !isNum(anchorEsdPpg)) return null;
-  return fitPpge - anchorEsdPpg <= NEAR_FIT_MARGIN_PPG + 1e-9;
+  return anchorEsdPpg >= fitPpge - NEAR_FIT_MARGIN_PPG - 1e-9;
 }
 
 export interface BalancedInput {

@@ -12,7 +12,7 @@ import {
   n,
 } from "./engine";
 import { calcEqualizeExtraPpg, calcNoDpPill, calcSlugAt200FtMin } from "./engine-nodp";
-import { taperedGeometryError, taperedGeometryFromInputs } from "./tapered-column";
+import { pillColumnFromInputs, pillHeightOfVolume, taperedGeometryError, taperedGeometryFromInputs } from "./tapered-column";
 import { DEPTH_BEYOND_TD, depthBeyondFields, depthBlockMessage } from "./depth";
 
 function nanRecord<T extends object>(keys: (keyof T)[]): T {
@@ -152,7 +152,13 @@ export function calculate(inputs: WellInputs): CalcResults {
     safevisionNoSlug,
     anchorTvd,
   } = pressures;
-  const resolutionHeightGain = safeDiv(desiredResolution, caps.annularCap);
+  // Nominal gain of one desired-resolution increment at the start of the stacked column
+  // (first-segment capacity). The schedule and the production flow ladder use each step's
+  // actual height, not these figures.
+  const column = pillColumnFromInputs(inputs);
+  const resolutionHeightGain = column
+    ? pillHeightOfVolume(column, desiredResolution, "annulus")
+    : safeDiv(desiredResolution, caps.annularCap);
   const resolutionPressureGain = (pressures.kmw - currentMw) * resolutionHeightGain * 0.052;
   const pressureDifferential = (desiredEmw - safevisionNoSlug) * 0.052 * anchorTvd;
 
@@ -380,6 +386,12 @@ export function collectWarnings(inputs: WellInputs, results: CalcResults): Warni
       text: "Tapered casing/string trigger is ON. The pill is stacked up from the spot depth: liner only between spot and hanger, larger casing above.",
     });
   }
+  if (results.balancedWithDp.reachesSurface) {
+    warnings.push({
+      level: "error",
+      text: "The balanced pill (string open) reaches surface. Confirm the pill volume and the plan before issuing.",
+    });
+  }
   if (!warnings.some((w) => w.level === "error")) {
     warnings.unshift({
       level: "ok",
@@ -393,14 +405,12 @@ export function atSurface(results: CalcResults): boolean {
   return results.topOfPillWithDp === "Surface";
 }
 
+/** Balanced shoe ESD with DP. Always the computed value, including when the pill reaches surface. */
 export function esdCasingWithDp(results: CalcResults): number {
-  return atSurface(results) ? results.esdCasingNoDp : results.balancedEsdCasing;
+  return results.balancedEsdCasing;
 }
 
-export function esdTargetWithDp(results: CalcResults, desiredEmw: number): number {
-  return atSurface(results) ? desiredEmw : results.anchorPointEsd;
-}
-
+/** Balanced annular height with DP. Always the computed value, including when the pill reaches surface. */
 export function pillHeightWithDp(results: CalcResults): number {
-  return atSurface(results) ? results.heightPillNoDp : results.minHeightWithDp;
+  return results.minHeightWithDp;
 }

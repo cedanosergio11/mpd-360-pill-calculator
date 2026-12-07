@@ -1,5 +1,5 @@
 import type { CalcResults, ScheduleResult, WellInputs } from "@/lib/calc/types";
-import { esdCasingWithDp, esdTargetWithDp, pillHeightWithDp } from "@/lib/calc/engine";
+import { esdCasingWithDp, pillHeightWithDp } from "@/lib/calc/engine";
 import { asNum, formatExact, formatNumber, isNum } from "@/lib/utils";
 import { formatVersion } from "@/lib/version";
 import { Badge } from "@/components/ui/badge";
@@ -311,7 +311,7 @@ export function ProcedureDoc({
             <Line k="KMW left in DP" v={`${dBbl(results.remainingKmwInDp)} bbl`} />
             <Line k="Dump / VTT" v={`${dBbl(results.equalizeDumpBbl)} bbl`} />
             <Line k="Air cap to" v={`${dFt(results.airCapTopMd)} ft`} />
-            <Line k="Anchor EMW" v={`${dEmw(esdTargetWithDp(results, emw))} ppge`} />
+            <Line k="Anchor ESD" v={`${dEmw(results.balancedWithDp.anchorEsdPpg)} ppge`} />
             <Line k="ESD @ shoe" v={`${dEmw(esdCasingWithDp(results))} ppge`} />
             <Line
               k="Top of pill"

@@ -120,8 +120,9 @@ export interface BalancedWithDp {
   /** Anchor ESD is under the target EMW (underbalanced direction): tint red. */
   belowTarget: boolean;
   /**
-   * Anchor ESD is within 0.2 ppg of the FIT EMW input (or above it): tint amber.
+   * True when anchor ESD >= FIT − 0.2 ppg, including when ESD is above the FIT.
    * Null when no FIT is entered. The FIT is the `fit` input, never a constant.
+   * Tint amber (being over FIT is still nearFit; reachesSurface is a separate hard warning).
    */
   nearFit: boolean | null;
   /** KMW that moves from the string into the annulus to reach this state, bbl. */
@@ -213,12 +214,24 @@ export interface TargetExceeded {
   gpm: number;
 }
 
+/** Required dynamic SBP is still positive but below the choke control floor. */
+export interface BelowChokeFloor {
+  /** Required dynamic SBP, psi, in [0, floorPsi). */
+  requiredPsi: number;
+  /** Choke control floor, psi (`CHOKE_CONTROL_FLOOR_PSI`). */
+  floorPsi: number;
+  /** Flow rate of that step, gpm. */
+  gpm: number;
+}
+
 export interface ScheduleRow {
   step: number;
-  /** Required dynamic SBP before the 50 psi floor / open choke, psi. Negative means target exceeded. */
+  /** Required dynamic SBP before the choke floor / open choke, psi. Negative means target exceeded. */
   dynamicSbpRequired: number;
   /** Set when dynamicSbpRequired < 0: "target exceeded by psi at gpm". */
   targetExceeded: TargetExceeded | null;
+  /** Set when 0 <= dynamicSbpRequired < floor: choke is out of its control range but not fully open. */
+  belowChokeFloor: BelowChokeFloor | null;
   sbp: number | "Open Choke";
   flow: number;
   volume: number;
@@ -231,8 +244,14 @@ export interface ScheduleRow {
 
 export interface ScheduleResult {
   rows: ScheduleRow[];
-  /** Worst row (largest psi) with its step, or null. */
+  /** Worst over-target row (largest psi) with its step, or null. Banner may use first or worst. */
   targetExceeded: (TargetExceeded & { step: number }) | null;
+  /** First over-target row (lowest step number) with its step, or null. */
+  firstTargetExceeded: (TargetExceeded & { step: number }) | null;
+  /** Worst below-floor row (lowest requiredPsi) with its step, or null. */
+  belowChokeFloor: (BelowChokeFloor & { step: number }) | null;
+  /** First below-floor row (lowest step number) with its step, or null. */
+  firstBelowChokeFloor: (BelowChokeFloor & { step: number }) | null;
   mode: PillMode;
   heavyVolume: number;
   finalVolume: number;

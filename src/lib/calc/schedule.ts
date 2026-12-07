@@ -2,23 +2,34 @@ import { asNum, floorTo, isNum, nonNegative, safeDiv } from "@/lib/utils";
 import { annulusPillVolumeAt, pillColumnFromInputs, pillHeightOfVolume, staticSbpAtAnnulusPill } from "./tapered-column";
 import type { CalcResults, PillMode, ScheduleResult, ScheduleRow, WellInputs } from "./types";
 
+/**
+ * Excel lock: the choke stays at a displayed 50 psi until a later row opens it.
+ * There is no input or config for this floor; this named constant is the only source.
+ */
+export const CHOKE_CONTROL_FLOOR_PSI = 50;
+
 function productionFlowLadder(
   initialFlow: number,
   apl: number,
-  resGain: number,
+  /** Per-step pressure drop (psi) from that row's actual annulus volume increment. */
+  stepPressureGains: number[],
   hiddenSbpSeries: number[],
+  floorPsi: number,
 ): number[] {
   const base = floorTo(initialFlow, 10);
-  const ratio = apl > 1e-9 ? Math.max(0, (apl - resGain) / apl) : 0;
-  const factor = Math.sqrt(ratio);
+  const factorAt = (i: number) => {
+    const gain = stepPressureGains[i] ?? stepPressureGains.at(-1) ?? 0;
+    const ratio = apl > 1e-9 ? Math.max(0, (apl - Math.max(0, gain)) / apl) : 0;
+    return Math.sqrt(ratio);
+  };
   const b: number[] = [];
   const c: number[] = [];
   b[0] = base;
-  c[0] = base * factor;
+  c[0] = base * factorAt(0);
   for (let i = 1; i < 40; i += 1) {
     const prevHidden = hiddenSbpSeries[i - 1] ?? 0;
-    b[i] = floorTo(prevHidden > 50 ? base : c[i - 1], 10);
-    c[i] = b[i] * factor;
+    b[i] = floorTo(prevHidden > floorPsi ? base : c[i - 1], 10);
+    c[i] = b[i] * factorAt(i);
   }
   return b;
 }
@@ -29,6 +40,9 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
     return {
       rows: [],
       targetExceeded: null,
+      firstTargetExceeded: null,
+      belowChokeFloor: null,
+      firstBelowChokeFloor: null,
       mode: activeMode,
       heavyVolume: Number.NaN,
       finalVolume: Number.NaN,
@@ -36,6 +50,7 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
     };
   }
   const withSlug = activeMode === "withSlug";
+  const floorPsi = CHOKE_CONTROL_FLOOR_PSI;
   const resolution = asNum(inputs.desiredResolution);
   const initialFlow = asNum(inputs.initialFlowRate);
   const pumpDisp = asNum(inputs.pumpDisp);
@@ -61,6 +76,9 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
   const empty: ScheduleResult = {
     rows: [],
     targetExceeded: null,
+    firstTargetExceeded: null,
+    belowChokeFloor: null,
+    firstBelowChokeFloor: null,
     mode: activeMode,
     heavyVolume,
     finalVolume,
@@ -125,7 +143,7 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
   const baseSbp =
     withSlug && !results.slugFits ? results.pressureDifferentialSlug : results.pressureDifferential;
   const flatDecrement = (from: number) =>
-    from > results.resolutionPressureGain ? Math.max(from - results.resolutionPressureGain, 50) : 50;
+    from > results.resolutionPressureGain ? Math.max(from - results.resolutionPressureGain, floorPsi) : floorPsi;
 
   const rows: ScheduleRow[] = [];
   let hiddenSbp = withSlug ? results.pressureDifferentialSlug : results.pressureDifferential;
@@ -143,18 +161,18 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
     } else if (withSlug && step === 2 && results.slugFits) {
       hiddenSbp = results.pressureDifferential;
       if (hiddenSbp > 0) sbp = hiddenSbp;
-    } else if (step > 2 && hiddenSbp > 50) {
+    } else if (step > 2 && hiddenSbp > floorPsi) {
       hiddenSbp = useVolumeSbp
-        ? Math.max(baseSbp - gradientPsiPerFt * placedHeightAt(prevVolume), 50)
+        ? Math.max(baseSbp - gradientPsiPerFt * placedHeightAt(prevVolume), floorPsi)
         : flatDecrement(hiddenSbp);
       sbp = hiddenSbp;
-    } else if (withSlug && step === 2 && hiddenSbp > 50) {
+    } else if (withSlug && step === 2 && hiddenSbp > floorPsi) {
       hiddenSbp = useVolumeSbp
-        ? Math.max(baseSbp - gradientPsiPerFt * placedHeightAt(prevVolume), 50)
+        ? Math.max(baseSbp - gradientPsiPerFt * placedHeightAt(prevVolume), floorPsi)
         : flatDecrement(hiddenSbp);
       sbp = hiddenSbp;
     }
-    // Required dynamic SBP before the 50 psi floor. Negative: target exceeded with the choke open.
+    // Required dynamic SBP before the choke floor. Negative: target exceeded with the choke open.
     const dynamicSbpRequired = useVolumeSbp
       ? (step === 1 ? initialHidden : baseSbp) - (step === 1 ? 0 : gradientPsiPerFt * placedHeightAt(prevVolume))
       : typeof sbp === "number"
@@ -162,7 +180,7 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
         : hiddenSbp;
 
     const numericHidden = typeof sbp === "number" ? sbp : 0;
-    hiddenTrace.push(typeof sbp === "number" ? sbp : hiddenSbp <= 50 ? 50 : hiddenSbp);
+    hiddenTrace.push(typeof sbp === "number" ? sbp : hiddenSbp <= floorPsi ? floorPsi : hiddenSbp);
 
     const slugOffset = withSlug && results.slugPsiEquivalent > 0 ? results.slugPsiEquivalent : 0;
     let staticSbp: number;
@@ -199,11 +217,12 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
 
     rows.push({
       step,
-      sbp: typeof sbp === "number" && sbp <= 50 && step > 2 && numericHidden <= 50 && hiddenSbp <= 50 && sbp === 50
-        ? 50
+      sbp: typeof sbp === "number" && sbp <= floorPsi && step > 2 && numericHidden <= floorPsi && hiddenSbp <= floorPsi && sbp === floorPsi
+        ? floorPsi
         : sbp,
       dynamicSbpRequired,
       targetExceeded: null,
+      belowChokeFloor: null,
       flow: initialFlow,
       volume,
       strokes: safeDiv(volume, pumpDisp),
@@ -223,12 +242,12 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
     volume = nextVolume;
   }
 
-  // Open choke once hidden SBP has floored at 50 on a later row
+  // Open choke once hidden SBP has floored at the control floor on a later row
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i];
-    if (i >= 2 && typeof row.sbp === "number" && row.sbp <= 50) {
+    if (i >= 2 && typeof row.sbp === "number" && row.sbp <= floorPsi) {
       const prev = rows[i - 1];
-      if (typeof prev.sbp === "number" && prev.sbp <= 50) {
+      if (typeof prev.sbp === "number" && prev.sbp <= floorPsi) {
         row.sbp = "Open Choke";
       }
     }
@@ -237,9 +256,16 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
   if (section === "Production") {
     const apl = isNum(results.initialAplAnchor) ? results.initialAplAnchor : results.initialApl;
     const hiddenForLadder = rows.map((r) =>
-      typeof r.sbp === "number" ? r.sbp : r.hiddenSbp || 50,
+      typeof r.sbp === "number" ? r.sbp : r.hiddenSbp || floorPsi,
     );
-    const ladder = productionFlowLadder(initialFlow, apl, results.resolutionPressureGain, hiddenForLadder);
+    const stepPressureGains = rows.map((row, i) => {
+      const prevVol = i === 0 ? 0 : rows[i - 1].volume;
+      if (useVolumeSbp) {
+        return gradientPsiPerFt * Math.max(0, placedHeightAt(row.volume) - placedHeightAt(prevVol));
+      }
+      return results.resolutionPressureGain;
+    });
+    const ladder = productionFlowLadder(initialFlow, apl, stepPressureGains, hiddenForLadder, floorPsi);
     rows.forEach((row, i) => {
       if (i === 0 || i === 1) {
         row.flow = initialFlow;
@@ -251,10 +277,15 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
   }
 
   // Target exceeded: required dynamic SBP below 0 means the target is over even with the choke open.
+  // Below choke floor: 0 <= required < floor — the choke is out of its control range but not fully open.
   rows.forEach((row) => {
     row.targetExceeded =
       isNum(row.dynamicSbpRequired) && row.dynamicSbpRequired < 0
         ? { psi: -row.dynamicSbpRequired, gpm: row.flow }
+        : null;
+    row.belowChokeFloor =
+      isNum(row.dynamicSbpRequired) && row.dynamicSbpRequired >= 0 && row.dynamicSbpRequired < floorPsi
+        ? { requiredPsi: row.dynamicSbpRequired, floorPsi, gpm: row.flow }
         : null;
   });
 
@@ -273,14 +304,27 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
 
   const last = trimmed.at(-1);
   let worst: ScheduleResult["targetExceeded"] = null;
+  let first: ScheduleResult["firstTargetExceeded"] = null;
+  let worstFloor: ScheduleResult["belowChokeFloor"] = null;
+  let firstFloor: ScheduleResult["firstBelowChokeFloor"] = null;
   for (const row of trimmed) {
-    if (row.targetExceeded && (!worst || row.targetExceeded.psi > worst.psi)) {
-      worst = { ...row.targetExceeded, step: row.step };
+    if (row.targetExceeded) {
+      const item = { ...row.targetExceeded, step: row.step };
+      if (!first) first = item;
+      if (!worst || row.targetExceeded.psi > worst.psi) worst = item;
+    }
+    if (row.belowChokeFloor) {
+      const item = { ...row.belowChokeFloor, step: row.step };
+      if (!firstFloor) firstFloor = item;
+      if (!worstFloor || row.belowChokeFloor.requiredPsi < worstFloor.requiredPsi) worstFloor = item;
     }
   }
   return {
     rows: trimmed,
     targetExceeded: worst,
+    firstTargetExceeded: first,
+    belowChokeFloor: worstFloor,
+    firstBelowChokeFloor: firstFloor,
     mode: activeMode,
     heavyVolume,
     finalVolume,

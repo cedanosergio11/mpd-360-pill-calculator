@@ -1,8 +1,6 @@
 import { isNum } from "@/lib/utils";
 import { dBbl, dEmw, dPsi } from "@/components/fmt";
 import type { CalcResults, WellInputs } from "@/lib/calc/types";
-import { esdTargetWithDp } from "@/lib/calc/engine";
-import { asNum } from "@/lib/utils";
 
 function Kpi({
   label,
@@ -28,7 +26,6 @@ function Kpi({
 
 export function KpiBar({ inputs, results }: { inputs: WellInputs; results: CalcResults }) {
   const withSlug = inputs.pillMode === "withSlug";
-  const emw = asNum(inputs.desiredEmw);
   return (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
       <Kpi label="MASP" value={dPsi(results.masp)} unit="psi" warn={isNum(results.maxDynamicSbp) && isNum(results.masp) && results.maxDynamicSbp > results.masp} />
@@ -41,8 +38,8 @@ export function KpiBar({ inputs, results }: { inputs: WellInputs; results: CalcR
         <Kpi label="Chase" value={dBbl(results.correctedChase)} unit="bbl" />
       )}
       <Kpi
-        label="Target ESD"
-        value={dEmw(esdTargetWithDp(results, emw))}
+        label="Anchor ESD · balanced"
+        value={dEmw(results.balancedWithDp.anchorEsdPpg)}
         unit="ppge"
       />
     </div>

@@ -1,6 +1,6 @@
 import { asNum, isNum } from "@/lib/utils";
 import { dEmw } from "@/components/fmt";
-import { esdCasingWithDp, esdTargetWithDp } from "@/lib/calc/engine";
+import { esdCasingWithDp } from "@/lib/calc/engine";
 import type { CalcResults, WellInputs } from "@/lib/calc/types";
 
 export function PressureWindow({ inputs, results }: { inputs: WellInputs; results: CalcResults }) {
@@ -9,7 +9,7 @@ export function PressureWindow({ inputs, results }: { inputs: WellInputs; result
   const fit = asNum(inputs.fit);
   const kmw = asNum(inputs.kmw);
   const esdShoe = esdCasingWithDp(results);
-  const esdTgt = esdTargetWithDp(results, emw);
+  const esdTgt = results.balancedWithDp.anchorEsdPpg;
   if (![mw, emw, fit].every(isNum)) return null;
 
   const min = mw - 0.4;
@@ -36,7 +36,7 @@ export function PressureWindow({ inputs, results }: { inputs: WellInputs; result
       </div>
       {isNum(esdTgt) ? (
         <p className="mt-8 text-[11px] leading-relaxed text-muted-foreground">
-          Balanced ESD with DP at target {dEmw(esdTgt)} ppge
+          Anchor ESD balanced after U-tube {dEmw(esdTgt)} ppge
           {isNum(esdShoe) ? ` · shoe ${dEmw(esdShoe)} ppge` : ""}. Keep shoe ECD below FIT while
           spotting — pump the last KMW rate in SafeVision before issuing the PDF.
         </p>

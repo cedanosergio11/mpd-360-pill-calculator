@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculate, esdCasingWithDp, esdTargetWithDp, pillHeightWithDp } from "./engine";
+import { calculate, esdCasingWithDp, pillHeightWithDp } from "./engine";
 import { EXAMPLE_1, EMPTY_INPUTS } from "./examples";
 import { buildSteelSchedule } from "./steel";
 import type { WellInputs } from "./types";
@@ -63,7 +63,7 @@ describe("shoe ESD — EXAMPLE (pill top far below the shoe)", () => {
   });
 
   it("anchor still gets the balanced extra", () => {
-    expect(round(esdTargetWithDp(r, 12), 3)).toBe(12.032);
+    expect(round(r.balancedWithDp.anchorEsdPpg, 3)).toBe(12.032);
     expect(r.addPpgTarget).toBeGreaterThan(0);
   });
 });
