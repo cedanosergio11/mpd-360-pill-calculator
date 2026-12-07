@@ -144,7 +144,7 @@ export interface CalcAssumptions {
 
 export interface CalcResults {
   assumptions: CalcAssumptions;
-  /** True when minFlowGpm is a number (including 0). False when blank. */
+  /** True when minFlowGpm is greater than 0. False when blank or 0. */
   minFlowSet: boolean;
 
   masp: number;

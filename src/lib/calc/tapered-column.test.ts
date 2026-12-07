@@ -507,6 +507,26 @@ describe("solved ladder, pill-in-place, resolution, and min flow (Case A tapered
     expect(sched.rows[6].flow).toBeCloseTo(67, 0);
   });
 
+  it("treats an entered 0 the same as blank: minFlowSet is false, ladder unclamped, same amber warning", () => {
+    const i = { ...TAPERED, minFlowGpm: 0 };
+    const res = calculate(i);
+    const s = buildSchedule(i, res, "noSlug");
+    expect(res.minFlowSet).toBe(false);
+    const warnings = collectWarnings(i, res);
+    expect(warnings.some((w) => w.level === "warn" && w.text === MIN_FLOW_UNSET_WARNING)).toBe(true);
+    expect(warnings.some((w) => w.level === "error" && /minimum flow/i.test(w.text))).toBe(false);
+    expect(s.rows[6].heldAtMinFlow).toBe(false);
+    expect(s.rows[6].flow).toBeCloseTo(67, 0);
+  });
+
+  it("keeps a negative minFlowGpm as a validation error", () => {
+    const i = { ...TAPERED, minFlowGpm: -10 };
+    const res = calculate(i);
+    expect(res.minFlowSet).toBe(false);
+    const warnings = collectWarnings(i, res);
+    expect(warnings.some((w) => w.level === "error" && w.text === "Minimum flow must be 0 or greater.")).toBe(true);
+  });
+
   it("sets minFlowSet and drops the unset warning when minFlowGpm is entered", () => {
     const i = { ...TAPERED, minFlowGpm: 80 };
     const res = calculate(i);

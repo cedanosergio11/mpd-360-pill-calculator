@@ -12,8 +12,14 @@ export const APL_FLOW_EXPONENT = 1.8;
 export const PILL_IN_PLACE_NOTE =
   "Pill in place, SBP 0. Any circulation puts the anchor over target by APL(q).";
 
-/** Amber warning when minFlowGpm is blank. The ladder stays unclamped and the calc still runs. */
+/** Amber warning when minFlowGpm is blank or 0. The ladder stays unclamped and the calc still runs. */
 export const MIN_FLOW_UNSET_WARNING = "Minimum flow not set, ladder unclamped";
+
+/** True only when a pumping minimum was entered (greater than 0). Blank and 0 are unset. */
+export function minFlowIsSet(minFlowGpm: number): boolean {
+  return isNum(minFlowGpm) && minFlowGpm > 0;
+}
+
 
 /**
  * Static anchor EMW (ppg) with pumps off and SBP 0: current MW plus the full
