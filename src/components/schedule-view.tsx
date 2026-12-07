@@ -1,4 +1,5 @@
 import type { CalcResults, ScheduleResult, WellInputs } from "@/lib/calc/types";
+import { MIN_FLOW_UNSET_WARNING } from "@/lib/calc/apl-flow";
 import { ScheduleSbpChart } from "@/components/schedule-chart";
 import { formatNumber, isNum } from "@/lib/utils";
 import { dBbl, dEmw, dFt, dPsi, dStk } from "@/components/fmt";
@@ -81,6 +82,11 @@ export function ScheduleView({
               : "Waiting for inputs"}
           </span>
         </div>
+        {!results.minFlowSet ? (
+          <div role="status" className="mb-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
+            {MIN_FLOW_UNSET_WARNING}. Enter a minimum flow in Operational settings.
+          </div>
+        ) : null}
         {firstOverRow?.pillInPlace ? (
           <div role="status" className="mb-3 rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm">
             {firstOverRow.note ?? "Pill in place, SBP 0."} At {Math.round(firstOverRow.flow)} gpm the anchor reads{" "}
@@ -90,6 +96,9 @@ export function ScheduleView({
                 ? `, ${dEmw(-firstOverRow.fitMarginPpg)} over FIT.`
                 : `, ${dEmw(firstOverRow.fitMarginPpg)} under FIT.`
               : "."}
+            {firstOverRow.pumpsOffNote ? (
+              <span className="mt-0.5 block text-muted-foreground">{firstOverRow.pumpsOffNote}</span>
+            ) : null}
           </div>
         ) : null}
         {schedule.firstTargetExceeded && schedule.targetExceeded && !firstOverRow?.pillInPlace ? (
@@ -158,6 +167,7 @@ export function ScheduleView({
                     {row.pillInPlace && row.note ? (
                       <span className="block font-medium text-foreground">{row.note}</span>
                     ) : null}
+                    {row.pumpsOffNote ? <span className="block">{row.pumpsOffNote}</span> : null}
                     {row.heldAtMinFlow ? (
                       <span className="block font-medium text-amber-700 dark:text-amber-300">
                         Held at {asNumSafe(inputs.minFlowGpm)} gpm minimum flow

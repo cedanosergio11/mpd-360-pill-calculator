@@ -78,7 +78,6 @@ export function InputPanel() {
         <NumberField label="SBP on connection" unit="psi" value={inputs.sbpConnection} onChange={(v) => setField("sbpConnection", v)} />
         <NumberField label="FIT" unit="ppge" value={inputs.fit} onChange={(v) => setField("fit", v)} />
         <NumberField label="Max flow rate" unit="gpm" value={inputs.maxFlowRate} onChange={(v) => setField("maxFlowRate", v)} />
-        <NumberField label="Min flow rate" unit="gpm" value={inputs.minFlowGpm} onChange={(v) => setField("minFlowGpm", v)} />
       </Section>
 
       <Section title="Operational settings">
