@@ -78,6 +78,22 @@ export function ScheduleView({
               : "Waiting for inputs"}
           </span>
         </div>
+        {schedule.firstTargetExceeded && schedule.targetExceeded ? (
+          <div role="alert" className="mb-3 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+            Target exceeded from step {schedule.firstTargetExceeded.step} ({dPsi(schedule.firstTargetExceeded.psi)} psi at{" "}
+            {Math.round(schedule.firstTargetExceeded.gpm)} gpm). Worst is {dPsi(schedule.targetExceeded.psi)} psi at{" "}
+            {Math.round(schedule.targetExceeded.gpm)} gpm at step {schedule.targetExceeded.step}. Choke fully open: slow the
+            pumps or re-check the plan before issuing.
+          </div>
+        ) : null}
+        {schedule.firstBelowChokeFloor && schedule.belowChokeFloor ? (
+          <div role="status" className="mb-3 rounded-lg border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-sm text-amber-700 dark:text-amber-300">
+            Required SBP below the {Math.round(schedule.firstBelowChokeFloor.floorPsi)} psi choke floor from step{" "}
+            {schedule.firstBelowChokeFloor.step} ({Math.round(schedule.firstBelowChokeFloor.requiredPsi)} psi at{" "}
+            {Math.round(schedule.firstBelowChokeFloor.gpm)} gpm). Lowest is {Math.round(schedule.belowChokeFloor.requiredPsi)} psi at{" "}
+            {Math.round(schedule.belowChokeFloor.gpm)} gpm at step {schedule.belowChokeFloor.step}. The choke is outside its control range.
+          </div>
+        ) : null}
         <div className="overflow-x-auto">
           <table className="w-full min-w-[640px] text-left text-xs">
             <thead className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
@@ -104,7 +120,21 @@ export function ScheduleView({
                   <td className="py-1.5 font-mono tabular-nums">{Math.round(row.strokes)}</td>
                   <td className="py-1.5 font-mono tabular-nums">{dEmw(row.density)}</td>
                   <td className="py-1.5 font-mono tabular-nums">{Math.round(row.staticSbp)}</td>
-                  <td className="py-1.5 text-muted-foreground">{row.activityNotes}</td>
+                  <td className="py-1.5 text-muted-foreground">
+                    {row.targetExceeded ? (
+                      <span className="font-medium text-destructive">
+                        Target exceeded by {dPsi(row.targetExceeded.psi)} psi at {Math.round(row.targetExceeded.gpm)} gpm
+                        {row.activityNotes ? " · " : ""}
+                      </span>
+                    ) : null}
+                    {row.belowChokeFloor ? (
+                      <span className="font-medium text-amber-700 dark:text-amber-300">
+                        Required SBP {Math.round(row.belowChokeFloor.requiredPsi)} psi, below {Math.round(row.belowChokeFloor.floorPsi)} psi choke floor
+                        {row.activityNotes ? " · " : ""}
+                      </span>
+                    ) : null}
+                    {row.activityNotes}
+                  </td>
                 </tr>
               ))}
             </tbody>
