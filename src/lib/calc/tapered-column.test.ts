@@ -587,4 +587,35 @@ describe("solved ladder, pill-in-place, resolution, and min flow (Case A tapered
     expect(at50.anchorEmwPpg).toBeCloseTo(16.515899656456725, 9);
     expect(Number(at50.anchorEmwPpg.toFixed(2))).toBe(16.52);
   });
+
+  it("pins the Case A pill-in-place row at an 80 gpm minimum and leaves earlier solved flows unchanged", () => {
+    const blank = buildSchedule(TAPERED, calculate(TAPERED), "noSlug").rows;
+    const i: WellInputs = { ...TAPERED, minFlowGpm: 80 };
+    const rows = buildSchedule(i, calculate(i), "noSlug").rows;
+    const last = rows[7];
+
+    expect(last.pillInPlace).toBe(true);
+    expect(last.flow).toBe(80);
+    expect(last.heldAtMinFlow).toBe(true);
+    expect(last.aplPsi).toBeCloseTo(28.11973038962076, 9);
+    expect(last.dynamicSbpRequired).toBeCloseTo(-28.11973038962076, 9);
+    expect(last.anchorEmwPpg).toBeCloseTo(16.537051322093472, 9);
+    expect(last.fitMarginPpg).toBeCloseTo(0.9629486779065282, 9);
+    expect(Number(last.anchorEmwPpg.toFixed(2))).toBe(16.54);
+
+    // Steps 1–6 already sit above 80 gpm unclamped, so the minimum must not change them.
+    for (let step = 0; step < 6; step += 1) {
+      expect(rows[step].flow).toBe(blank[step].flow);
+      expect(rows[step].heldAtMinFlow).toBe(false);
+      expect(rows[step].dynamicSbpRequired).toBe(blank[step].dynamicSbpRequired);
+      expect(rows[step].anchorEmwPpg).toBe(blank[step].anchorEmwPpg);
+    }
+    // Step 7 is raised from the solved ~66.60 to 80 and goes below the choke floor, not over target.
+    expect(rows[6].flow).toBe(80);
+    expect(rows[6].heldAtMinFlow).toBe(true);
+    expect(rows[6].dynamicSbpRequired).toBeGreaterThan(0);
+    expect(rows[6].dynamicSbpRequired).toBeLessThan(50);
+    expect(rows[6].belowChokeFloor).not.toBeNull();
+    expect(rows[6].targetExceeded).toBeNull();
+  });
 });
