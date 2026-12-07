@@ -1,5 +1,6 @@
 import type { CalcResults, ScheduleResult, WellInputs } from "@/lib/calc/types";
-import { esdCasingWithDp, esdTargetWithDp, pillHeightWithDp } from "@/lib/calc/engine";
+import { VERTICAL_PILL_NOTE } from "@/components/notes";
+import { esdCasingWithDp } from "@/lib/calc/engine";
 import { asNum, formatExact, formatNumber, isNum } from "@/lib/utils";
 import { formatVersion } from "@/lib/version";
 import { Badge } from "@/components/ui/badge";
@@ -53,7 +54,8 @@ export function ProcedureDoc({
   const topSlug = asNum(inputs.topSlugBbl);
   const fit = asNum(inputs.fit);
   const title = withSlug ? "Standard Pill — With Slug" : "Standard Pill — No Slug";
-  const eqAnnulus = (results.correctedPillVol || 0) + (results.equalizeDumpBbl || 0);
+  const bal = results.balancedWithDp;
+  const eqAnnulus = (results.correctedPillVol || 0) + (bal.dumpBbl || 0);
   const asPumpedAnn = results.correctedPillVol;
   const asPumpedStr = results.finalKwm;
   const chase = results.correctedChase;
@@ -305,24 +307,21 @@ export function ProcedureDoc({
           </dl>
         </div>
         <div className="rounded-xl border border-border p-3">
-          <h3 className="procedure-kicker">After equalizing (float / air cap)</h3>
+          <h3 className="procedure-kicker">{bal.label}</h3>
           <dl className="mt-1">
             <Line k="Annulus KMW" v={`${dBbl(eqAnnulus)} bbl`} />
-            <Line k="KMW left in DP" v={`${dBbl(results.remainingKmwInDp)} bbl`} />
-            <Line k="Dump / VTT" v={`${dBbl(results.equalizeDumpBbl)} bbl`} />
+            <Line k="KMW left in DP" v={`${dBbl(bal.remainingKmwInDp)} bbl`} />
+            <Line k="Dump / VTT" v={`${dBbl(bal.dumpBbl)} bbl`} />
             <Line k="Air cap to" v={`${dFt(results.airCapTopMd)} ft`} />
-            <Line k="Anchor EMW" v={`${dEmw(esdTargetWithDp(results, emw))} ppge`} />
+            <Line k="Anchor ESD" v={`${dEmw(bal.anchorEsdPpg)} ppge${bal.reachesSurface ? " · PILL REACHES SURFACE" : bal.belowTarget ? " · BELOW TARGET" : bal.nearFit ? " · NEAR FIT" : ""}`} />
             <Line k="ESD @ shoe" v={`${dEmw(esdCasingWithDp(results))} ppge`} />
             <Line
               k="Top of pill"
-              v={
-                results.topOfPillWithDp === "Surface"
-                  ? "Surface"
-                  : `${dFt(results.topOfPillWithDp as number)} ft`
-              }
+              v={bal.reachesSurface ? "Surface" : `${dFt(bal.topMdFt)} ft`}
             />
-            <Line k="Annular height" v={`${dFt(pillHeightWithDp(results))} ft`} />
+            <Line k="Pill height (annulus = string)" v={`${dFt(bal.heightFt)} ft`} />
           </dl>
+          <p className="mt-2 text-xs font-medium text-warn">{VERTICAL_PILL_NOTE}</p>
         </div>
       </section>
 

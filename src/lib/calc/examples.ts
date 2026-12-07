@@ -29,6 +29,7 @@ export const EMPTY_INPUTS: WellInputs = {
   maxFlowRate: "",
   desiredResolution: "",
   initialFlowRate: "",
+  minFlowGpm: "",
   overbalanceSlug: "",
   safevisionNoSlug: "",
   topSlugBbl: "",

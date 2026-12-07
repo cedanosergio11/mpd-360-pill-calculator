@@ -1,4 +1,5 @@
 import {
+  asNum,
   capBblFt,
   ceilingMath,
   isNum,
@@ -6,9 +7,11 @@ import {
   roundUp,
   safeDiv,
 } from "@/lib/utils";
-import { equalizeFloatAirCap, surveyFromInputs, tvdOfSurvey } from "./equalize";
 import { bbl, placedAnnulusBbl } from "./nodp-placement";
-import type { TaperedResults, WellInputs } from "./types";
+import { pillColumnFromInputs, pillHeightOfVolume, pillVolumeOfHeight, taperedColumnFromInputs } from "./tapered-column";
+import { balancedWithDp } from "./balanced";
+import { PSI_PER_PPG_FT } from "@/lib/pill/hydrostatic";
+import type { BalancedWithDp, TaperedResults, WellInputs } from "./types";
 import { calcTapered, type TripStatic, type WellCaps } from "./engine";
 
 type NoDpPill = {
@@ -73,6 +76,12 @@ export function calcNoDpPill(inputs: WellInputs, caps: WellCaps, pressures: Trip
         ? safeDiv(totalPillVol, capPipeOh)
         : drillStringOpenHole + (totalPillVol - volOhWithPipe) / capPipeCsg;
   }
+  // Tapered: balanced height with the string in the hole, stacked from the spot with
+  // liner (annulus + string) cap up to the hanger and casing (annulus + string) cap above.
+  const taperedSegs = useTapered ? taperedColumnFromInputs(inputs) : null;
+  if (taperedSegs && isNum(totalPillVol)) {
+    minHeightPillWithDp = pillHeightOfVolume(taperedSegs, totalPillVol, "annulusPlusString", drillStringCap);
+  }
   const correctedPillVol = useTapered
     ? round(requiredVolAnnulus, 0)
     : placedAnnulusBbl(bbl(requiredVolAnnulus), bbl(calculatedChase));
@@ -109,6 +118,7 @@ export function calcNoDpPill(inputs: WellInputs, caps: WellCaps, pressures: Trip
 }
 
 type EqualizeExtra = {
+  /** Balanced state (string open, columns equal height). */
   dumpBbl: number;
   remainingPipeKmw: number;
   airCapMd: number;
@@ -119,62 +129,74 @@ type EqualizeExtra = {
   esdCasingNoDp: number;
   balancedEsdCasing: number;
   anchorPointEsd: number;
+  balanced: BalancedWithDp;
 };
 
-/** Float air-cap equalize plus extra ppg at casing and anchor. */
+/**
+ * With-DP state: "Balanced after U-tube (string open)". The KMW column in annulus and string
+ * settles to one height, volume conserved. The old float air-cap state (constant 14.7 psi at the
+ * top of the fluid in the string) is not carried in the result: it is not a closed-string model
+ * (no trapped-gas law), so it has no honest `stringClosedAtSurface` label. `equalizeFloatAirCap`
+ * stays in equalize.ts for the simulator and the audit worked example.
+ */
 export function calcEqualizeExtraPpg(inputs: WellInputs, caps: WellCaps, pill: NoDpPill, pressures: TripStatic): EqualizeExtra {
   const { currentMw, kmw, desiredEmw, targetPressure, casingTvd, anchorTvd } = pressures;
-  const { spotMd, spotTvd, drillStringCap, annularCap } = caps;
-  const { finalKwm, correctedChase, heightPillNoDp } = pill;
-  const eq = equalizeFloatAirCap({
-    bitMd: spotMd,
-    tvdOf: tvdOfSurvey(surveyFromInputs(inputs)),
-    kmw,
-    baseMw: currentMw,
-    boreBblFt: drillStringCap,
-    annularBblFt: annularCap,
-    pipeKmwVolume: isNum(finalKwm) ? finalKwm : 0,
-    pipeChaseVolume: isNum(correctedChase) ? correctedChase : 0,
-    annularHeightMd: heightPillNoDp,
+  const { spotMd, spotTvd } = caps;
+  const { heightPillNoDp } = pill;
+  const column = pillColumnFromInputs(inputs);
+  const annulusVolAt = (h: number) => (column ? pillVolumeOfHeight(column, h, "annulus") : Number.NaN);
+
+  const balancedHeight = pill.minHeightPillWithDp;
+  const balanced = balancedWithDp({
+    heightFt: balancedHeight,
+    heightPillNoDpFt: heightPillNoDp,
+    spotMdFt: spotMd,
+    anchorTvdFt: anchorTvd,
+    kmwPpg: kmw,
+    currentMwPpg: currentMw,
+    desiredEmwPpge: desiredEmw,
+    fitPpge: asNum(inputs.fit),
+    annulusVolAtBalancedBbl: annulusVolAt(balancedHeight),
+    annulusVolAsPumpedBbl: annulusVolAt(heightPillNoDp),
+    totalPillBbl: pill.totalPillVol,
   });
-  const minHeightWithDp = eq.equalizedAnnularHeightMd;
-  const balancedAdditionalPsi = eq.extraPsi;
-  const addPpgTarget = safeDiv(balancedAdditionalPsi, 0.052 * anchorTvd);
+
   // Shoe sees only the KMW column standing above it. Pill heights here are vertical
-  // (heightPillNoDp comes from psi / gradient; the equalize model also uses the
-  // annular height as vertical), so pill top TVD = spotTvd - height.
+  // (heightPillNoDp comes from psi / gradient), so pill top TVD = spotTvd - height.
   const spotBelowShoe = spotMd > caps.casingMd;
   const kmwAboveShoe = (height: number) =>
     Math.min(casingTvd, Math.max(0, height - spotTvd + casingTvd));
   const aboveShoeNoDp = spotBelowShoe ? kmwAboveShoe(heightPillNoDp) : Number.NaN;
-  const aboveShoeWithDp = spotBelowShoe ? kmwAboveShoe(minHeightWithDp) : Number.NaN;
   const esdCasingNoDp = spotBelowShoe
     ? (aboveShoeNoDp * (kmw - currentMw)) / casingTvd + currentMw
     : safeDiv(targetPressure, 0.052 * casingTvd) + currentMw;
-  // Share of the equalize dump column that lands above the shoe: all of it when the
-  // as-pumped pill already reaches the shoe (or spot is in casing), none when the
-  // equalized pill top is still below the shoe, the crossing part otherwise.
-  const dumpHeight = minHeightWithDp - heightPillNoDp;
-  const shoeDumpShare =
+  // Share of the added column that lands above the shoe: all of it when the as-pumped pill
+  // already reaches the shoe (or spot is in casing), none when the new top is still below the
+  // shoe, the crossing part otherwise.
+  const extraPsi = (kmw - currentMw) * PSI_PER_PPG_FT * Math.max(0, balancedHeight - heightPillNoDp);
+  const addHeight = balancedHeight - heightPillNoDp;
+  const aboveShoeWithDp = spotBelowShoe ? kmwAboveShoe(balancedHeight) : Number.NaN;
+  const shoeShare =
     !spotBelowShoe || aboveShoeNoDp > 0
       ? 1
-      : dumpHeight > 0
-        ? Math.min(1, Math.max(0, aboveShoeWithDp / dumpHeight))
+      : addHeight > 0
+        ? Math.min(1, Math.max(0, aboveShoeWithDp / addHeight))
         : 0;
-  const addPpgCsg = safeDiv(balancedAdditionalPsi, 0.052 * casingTvd) * shoeDumpShare;
-  const balancedEsdCasing = esdCasingNoDp + addPpgCsg;
-  const anchorPointEsd = desiredEmw + addPpgTarget;
+  const addPpgCsg = safeDiv(extraPsi, 0.052 * casingTvd) * shoeShare;
+  const addPpgTarget = safeDiv(extraPsi, 0.052 * anchorTvd);
   return {
-    dumpBbl: eq.dumpBbl,
-    remainingPipeKmw: eq.remainingPipeKmw,
-    airCapMd: eq.airCapMd,
-    minHeightWithDp,
-    balancedAdditionalPsi,
+    dumpBbl: balanced.dumpBbl,
+    remainingPipeKmw: balanced.remainingKmwInDp,
+    // The string is open and full, so there is no air cap.
+    airCapMd: 0,
+    minHeightWithDp: balancedHeight,
+    balancedAdditionalPsi: extraPsi,
     addPpgCsg,
     addPpgTarget,
     esdCasingNoDp,
-    balancedEsdCasing,
-    anchorPointEsd,
+    balancedEsdCasing: esdCasingNoDp + addPpgCsg,
+    anchorPointEsd: desiredEmw + addPpgTarget,
+    balanced,
   };
 }
 

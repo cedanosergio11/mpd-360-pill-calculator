@@ -23,6 +23,6 @@ describe("equalizeFloatAirCap", () => {
     expect(eq.dumpBbl).toBeGreaterThan(0);
     expect(eq.dumpBbl).toBeLessThan(r.finalKwm);
     expect(Math.abs(eq.pDp - eq.pAnn)).toBeLessThan(0.05);
-    expect(round(r.equalizeDumpBbl, 2)).toBe(round(eq.dumpBbl, 2));
+    // r.equalizeDumpBbl is the balanced state now (33.57 bbl); this test pins the float function only.
   });
 });

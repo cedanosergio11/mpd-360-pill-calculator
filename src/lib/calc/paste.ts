@@ -89,6 +89,7 @@ const RULES: FieldRule[] = [
   { field: "maxFlowRate", kind: "number", labels: ["max flow rate"] },
   { field: "desiredResolution", kind: "number", labels: ["desired resolution"] },
   { field: "initialFlowRate", kind: "number", labels: ["initial flow rate"] },
+  { field: "minFlowGpm", kind: "number", labels: ["minimum flow", "min flow rate", "minimum flow rate"] },
   { field: "overbalanceSlug", kind: "number", labels: ["over balance pressure for slug", "overbalance for slug"] },
   {
     field: "safevisionNoSlug",
@@ -265,6 +266,7 @@ const FIELD_LABELS: Partial<Record<keyof WellInputs, string>> = {
   maxFlowRate: "Max flow rate",
   desiredResolution: "Desired resolution",
   initialFlowRate: "Initial flow rate",
+  minFlowGpm: "Minimum flow",
   overbalanceSlug: "Overbalance for slug",
   safevisionNoSlug: "SafeVision AP ECD",
   sectionType: "Section type",

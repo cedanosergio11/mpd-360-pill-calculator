@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculate, esdCasingWithDp, esdTargetWithDp, pillHeightWithDp } from "./engine";
+import { calculate, esdCasingWithDp, pillHeightWithDp } from "./engine";
 import { EXAMPLE_1, EMPTY_INPUTS } from "./examples";
 import { buildSteelSchedule } from "./steel";
 import type { WellInputs } from "./types";
@@ -49,7 +49,9 @@ describe("shoe ESD — EXAMPLE (pill top far below the shoe)", () => {
     expect(r.totalPillVol).toBe(353);
     expect(r.correctedPillVol).toBe(282);
     expect(round(r.minHeightPillWithDp, 0)).toBe(2547);
-    expect(round(pillHeightWithDp(r), 0)).toBe(2446);
+    // With DP reports the balanced state (string open): same as the sheet's min height. It was
+    // the float air-cap height, 2446 ft.
+    expect(round(pillHeightWithDp(r), 0)).toBe(2547);
   });
 
   it("shoe ESD is current MW with and without DP, never below it", () => {
@@ -60,8 +62,8 @@ describe("shoe ESD — EXAMPLE (pill top far below the shoe)", () => {
     expect(r.addPpgCsg).toBe(0);
   });
 
-  it("anchor still gets the equalize extra", () => {
-    expect(round(esdTargetWithDp(r, 12), 3)).toBe(12.006);
+  it("anchor still gets the balanced extra", () => {
+    expect(round(r.balancedWithDp.anchorEsdPpg, 3)).toBe(12.032);
     expect(r.addPpgTarget).toBeGreaterThan(0);
   });
 });
@@ -78,14 +80,14 @@ describe("shoe ESD — pill reaches into casing (hand calc)", () => {
     expect(round(r.esdCasingNoDp, 4)).toBe(11.673);
   });
 
-  it("with DP: full equalize extra lands above the shoe (unchanged formula)", () => {
-    // Independent bisection of the float U-tube: dump 3.155 bbl, annular height 2445.70 ft.
-    expect(round(r.equalizeDumpBbl, 3)).toBe(3.155);
-    expect(round(r.minHeightWithDp, 2)).toBe(2445.7);
+  it("with DP: full balanced extra lands above the shoe (same shoe formula)", () => {
+    // Balanced state: 2542 ft with the string open. (Was the float U-tube, dump 3.155 bbl at
+    // 2445.70 ft; that bisection is no longer in the result.)
+    expect(round(r.minHeightWithDp, 0)).toBe(2542);
     expect(r.balancedEsdCasing).toBe(r.esdCasingNoDp + r.balancedAdditionalPsi / (0.052 * 8990));
     const above = r.minHeightWithDp - (10466 - 8990);
     expect(r.balancedEsdCasing).toBeCloseTo(11.4 + (above * 2.6) / 8990, 9);
-    expect(round(esdCasingWithDp(r), 4)).toBe(11.6804);
+    expect(round(esdCasingWithDp(r), 4)).toBe(round(11.4 + (above * 2.6) / 8990, 4));
   });
 });
 

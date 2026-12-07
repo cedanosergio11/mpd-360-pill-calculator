@@ -12,6 +12,8 @@ import {
   n,
 } from "./engine";
 import { calcEqualizeExtraPpg, calcNoDpPill, calcSlugAt200FtMin } from "./engine-nodp";
+import { APL_FLOW_EXPONENT, minFlowIsSet } from "./apl-flow";
+import { pillColumnFromInputs, pillHeightOfVolume, taperedGeometryError, taperedGeometryFromInputs } from "./tapered-column";
 import { DEPTH_BEYOND_TD, depthBeyondFields, depthBlockMessage } from "./depth";
 
 function nanRecord<T extends object>(keys: (keyof T)[]): T {
@@ -54,6 +56,8 @@ function blockedResults(inputs: WellInputs): CalcResults | null {
   ]);
   return {
     masp: Number.NaN,
+    assumptions: { aplFlowExponent: APL_FLOW_EXPONENT },
+    minFlowSet: minFlowIsSet(n(inputs, "minFlowGpm")),
     initialApl: Number.NaN,
     initialAplAnchor: Number.NaN,
     drillStringCap: Number.NaN,
@@ -78,6 +82,18 @@ function blockedResults(inputs: WellInputs): CalcResults | null {
     minHeightPillWithDp: Number.NaN,
     minHeightWithDp: Number.NaN,
     balancedAdditionalPsi: Number.NaN,
+    balancedWithDp: {
+      label: "Balanced after U-tube (string open)",
+      heightFt: Number.NaN,
+      topMdFt: Number.NaN,
+      reachesSurface: false,
+      anchorEsdPpg: Number.NaN,
+      vsTargetPpg: Number.NaN,
+      belowTarget: false,
+      nearFit: null,
+      dumpBbl: Number.NaN,
+      remainingKmwInDp: Number.NaN,
+    },
     addPpgCsg: Number.NaN,
     addPpgTarget: Number.NaN,
     balancedEsdCasing: Number.NaN,
@@ -139,7 +155,13 @@ export function calculate(inputs: WellInputs): CalcResults {
     safevisionNoSlug,
     anchorTvd,
   } = pressures;
-  const resolutionHeightGain = safeDiv(desiredResolution, caps.annularCap);
+  // First-row / start-of-column value: one desired-resolution increment at the first-segment
+  // capacity (liner at the spot for Case A). Per-row rates live on ScheduleRow.resolutionPsi /
+  // resolutionFt at the current pill top.
+  const column = pillColumnFromInputs(inputs);
+  const resolutionHeightGain = column
+    ? pillHeightOfVolume(column, desiredResolution, "annulus")
+    : safeDiv(desiredResolution, caps.annularCap);
   const resolutionPressureGain = (pressures.kmw - currentMw) * resolutionHeightGain * 0.052;
   const pressureDifferential = (desiredEmw - safevisionNoSlug) * 0.052 * anchorTvd;
 
@@ -179,8 +201,13 @@ export function calculate(inputs: WellInputs): CalcResults {
       ? eqx.minHeightWithDp - caps.spotMd
       : 0;
 
-  const procedurePossible = !(isNum(pill.heightPillNoDp) && isNum(caps.spotMd) && pill.heightPillNoDp > caps.spotMd);
-  const errorReason = !procedurePossible
+  const taperedError =
+    inputs.taperedOn === true ? taperedGeometryError(taperedGeometryFromInputs(inputs)) : null;
+  const procedurePossible =
+    !taperedError && !(isNum(pill.heightPillNoDp) && isNum(caps.spotMd) && pill.heightPillNoDp > caps.spotMd);
+  const errorReason = taperedError
+    ? taperedError
+    : !procedurePossible
     ? "ERROR — PROCEDURE NOT POSSIBLE. Pill height without drill pipe exceeds spot depth. Increase spot depth or change parameters."
     : null;
 
@@ -189,6 +216,8 @@ export function calculate(inputs: WellInputs): CalcResults {
 
   return {
     masp: pressures.masp,
+    assumptions: { aplFlowExponent: APL_FLOW_EXPONENT },
+    minFlowSet: minFlowIsSet(n(inputs, "minFlowGpm")),
     initialApl: pressures.initialApl,
     initialAplAnchor: pressures.initialAplAnchor,
     drillStringCap: caps.drillStringCap,
@@ -213,6 +242,7 @@ export function calculate(inputs: WellInputs): CalcResults {
     minHeightPillWithDp: pill.minHeightPillWithDp,
     minHeightWithDp: eqx.minHeightWithDp,
     balancedAdditionalPsi: eqx.balancedAdditionalPsi,
+    balancedWithDp: eqx.balanced,
     addPpgCsg: eqx.addPpgCsg,
     addPpgTarget: eqx.addPpgTarget,
     balancedEsdCasing: eqx.balancedEsdCasing,
@@ -349,6 +379,23 @@ export function collectWarnings(inputs: WellInputs, results: CalcResults): Warni
       text: "Initial flow rate exceeds the stated max flow rate.",
     });
   }
+  if (isNum(n(inputs, "minFlowGpm")) && n(inputs, "minFlowGpm") < 0) {
+    warnings.push({ level: "error", text: "Minimum flow must be 0 or greater." });
+  } else if (!minFlowIsSet(n(inputs, "minFlowGpm"))) {
+    warnings.push({ level: "warn", text: "Minimum flow not set, ladder unclamped" });
+  }
+  if (isNum(n(inputs, "minFlowGpm")) && isNum(n(inputs, "initialFlowRate")) && n(inputs, "minFlowGpm") > n(inputs, "initialFlowRate")) {
+    warnings.push({
+      level: "error",
+      text: "Minimum flow exceeds the initial flow rate.",
+    });
+  }
+  if (isNum(n(inputs, "minFlowGpm")) && isNum(n(inputs, "maxFlowRate")) && n(inputs, "minFlowGpm") > n(inputs, "maxFlowRate")) {
+    warnings.push({
+      level: "warn",
+      text: "Minimum flow exceeds the stated max flow rate.",
+    });
+  }
   if (isNum(n(inputs, "fit")) && isNum(n(inputs, "desiredEmw")) && n(inputs, "fit") - n(inputs, "desiredEmw") < 0.6) {
     warnings.push({
       level: "warn",
@@ -358,7 +405,13 @@ export function collectWarnings(inputs: WellInputs, results: CalcResults): Warni
   if (inputs.taperedOn) {
     warnings.push({
       level: "info",
-      text: "Tapered casing/string trigger is ON. Confirm the pill is spotted at the liner shoe and pill height exceeds liner length.",
+      text: "Tapered casing/string trigger is ON. The pill is stacked up from the spot depth: liner only between spot and hanger, larger casing above.",
+    });
+  }
+  if (results.balancedWithDp.reachesSurface) {
+    warnings.push({
+      level: "error",
+      text: "The balanced pill (string open) reaches surface. Confirm the pill volume and the plan before issuing.",
     });
   }
   if (!warnings.some((w) => w.level === "error")) {
@@ -374,14 +427,12 @@ export function atSurface(results: CalcResults): boolean {
   return results.topOfPillWithDp === "Surface";
 }
 
+/** Balanced shoe ESD with DP. Always the computed value, including when the pill reaches surface. */
 export function esdCasingWithDp(results: CalcResults): number {
-  return atSurface(results) ? results.esdCasingNoDp : results.balancedEsdCasing;
+  return results.balancedEsdCasing;
 }
 
-export function esdTargetWithDp(results: CalcResults, desiredEmw: number): number {
-  return atSurface(results) ? desiredEmw : results.anchorPointEsd;
-}
-
+/** Balanced annular height with DP. Always the computed value, including when the pill reaches surface. */
 export function pillHeightWithDp(results: CalcResults): number {
-  return atSurface(results) ? results.heightPillNoDp : results.minHeightWithDp;
+  return results.minHeightWithDp;
 }

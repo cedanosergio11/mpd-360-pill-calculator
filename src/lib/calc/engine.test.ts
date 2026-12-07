@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculate } from "./engine";
+import { calculate, collectWarnings } from "./engine";
 import { buildSchedule } from "./schedule";
 import { EXAMPLE_1, EXAMPLE_2, EXAMPLE_3, EXAMPLE_SHALLOW } from "./examples";
 import { round } from "../utils";
@@ -65,11 +65,17 @@ describe("calculate — EXAMPLE 2 at 17.4 EMW", () => {
     expect(round(example2.drillStringCap, 6)).toBe(0.013299);
   });
 
-  it("locks equalize dump / extra EMW to 2 decimals", () => {
-    expect(round(example2.equalizeDumpBbl, 2)).toBe(7.39);
-    expect(round(example2.addPpgTarget, 2)).toBe(0.08);
-    expect(round(example2.anchorPointEsd, 2)).toBe(17.48);
-    expect(round(example2.remainingKmwInDp, 2)).toBe(145.61);
+  it("locks the balanced state (string open, columns at one height) to 2 decimals", () => {
+    // Was dump 7.39 / +0.08 ppg / anchor 17.48 / 145.61 bbl left in the string: the float
+    // air-cap state. Those fields now report the balanced state. The float math itself is
+    // still pinned in equalize.test.ts (equalizeFloatAirCap).
+    expect(round(example2.equalizeDumpBbl, 2)).toBe(33.57);
+    expect(round(example2.addPpgTarget, 2)).toBe(0.34);
+    expect(round(example2.anchorPointEsd, 2)).toBe(17.74);
+    expect(round(example2.remainingKmwInDp, 2)).toBe(120.83);
+    expect(example2.balancedWithDp.anchorEsdPpg).toBe(example2.anchorPointEsd);
+    expect(example2.balancedWithDp.heightFt).toBe(example2.minHeightPillWithDp);
+    expect(example2.balancedWithDp.belowTarget).toBe(false);
   });
 });
 
@@ -80,10 +86,22 @@ describe("calculate — EXAMPLE 2 at 18.0 ppge", () => {
     expect(tight.kmwRoomWithPipe).toBe(455);
     expect(tight.bblBackfill).toBe(5);
     expect(tight.spottedKmwVol).toBe(455);
-    expect(round(tight.equalizeDumpBbl, 2)).toBe(2.62);
-    expect(round(tight.addPpgTarget, 2)).toBe(0.03);
-    expect(round(tight.anchorPointEsd, 2)).toBe(18.03);
-    expect(round(tight.remainingKmwInDp, 2)).toBe(150.38);
+    // Balanced state (was float 2.62 / +0.03 / 18.03 / 150.38): the 460 bbl pill on pipe fills
+    // the hole to surface because 460 > the 455 bbl of room.
+    expect(tight.balancedWithDp.reachesSurface).toBe(true);
+    expect(tight.topOfPillWithDp).toBe("Surface");
+    expect(round(tight.equalizeDumpBbl, 2)).toBe(42.65);
+    expect(round(tight.anchorPointEsd, 2)).toBe(18.44);
+    expect(round(tight.remainingKmwInDp, 2)).toBe(155.08);
+    // nearFit is true whenever ESD >= FIT − 0.2, including above FIT. EXAMPLE 2 FIT is 17.1;
+    // 18.44 is also above a 17.5 FIT (MPGenie Case A ruling).
+    expect(tight.balancedWithDp.nearFit).toBe(true);
+    const atFit175 = calculate({ ...EXAMPLE_2, wellName: "Backfill check", desiredEmw: 18, fit: 17.5 });
+    expect(round(atFit175.balancedWithDp.anchorEsdPpg, 2)).toBe(18.44);
+    expect(atFit175.balancedWithDp.nearFit).toBe(true);
+    expect(atFit175.balancedWithDp.reachesSurface).toBe(true);
+    const warnings = collectWarnings({ ...EXAMPLE_2, wellName: "Backfill check", desiredEmw: 18, fit: 17.5 }, atFit175);
+    expect(warnings.some((w) => w.level === "error" && /reaches surface/i.test(w.text))).toBe(true);
   });
 });
 

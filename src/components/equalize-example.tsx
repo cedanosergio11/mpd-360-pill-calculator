@@ -57,6 +57,11 @@ export function EqualizeWorkedExample({
     annularHeightMd: h0,
   });
 
+  // This worked example is the float air-cap U-tube. results.addPpgTarget now reports the balanced
+  // state, so the float delta is computed here from the same solve shown above.
+  const anchorTvdFt = asNum(inputs.anchorTvd);
+  const floatAddPpg = eq.extraPsi / (0.052 * anchorTvdFt);
+
   const bitTvd = tvdOf(spotMd);
   const hKmw0 = V0 / C_dp;
   const hChase = (isNum(chase) ? chase : 0) / C_dp;
@@ -119,7 +124,7 @@ export function EqualizeWorkedExample({
         <Row k="Extra psi from dump" v={`${dPsi(eq.extraPsi)} psi`} />
         <Row
           k="ΔEMW at anchor"
-          v={`${dEmw(results.addPpgTarget)} ppg  →  ${dEmw(isNum(emw) ? emw + results.addPpgTarget : results.anchorPointEsd)} ppge`}
+          v={`${dEmw(floatAddPpg)} ppg  →  ${dEmw(isNum(emw) ? emw + floatAddPpg : Number.NaN)} ppge`}
         />
       </dl>
       <Eq>{`ΔP = 0.052 × (${kmw.toFixed(1)} − ${mw.toFixed(1)}) × V / C_ann = ${dPsi(eq.extraPsi)} psi`}</Eq>

@@ -90,6 +90,14 @@ export function InputPanel() {
         />
         <NumberField label="Initial flow rate" unit="gpm" value={inputs.initialFlowRate} onChange={(v) => setField("initialFlowRate", v)} />
         <NumberField
+          label="Minimum flow"
+          unit="gpm"
+          value={inputs.minFlowGpm}
+          onChange={(v) => setField("minFlowGpm", v)}
+          required
+          hint="Required. If blank, the calc still runs and an amber warning shows that the ladder is unclamped. If the solved rate is below this, the row runs at the minimum and may go over target."
+        />
+        <NumberField
           label="Static stripping pressure"
           unit="psi"
           value={isNum(results.staticStrippingPressure) ? Math.round(results.staticStrippingPressure) : ""}

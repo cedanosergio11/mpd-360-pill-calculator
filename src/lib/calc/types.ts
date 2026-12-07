@@ -37,6 +37,8 @@ export interface WellInputs {
 
   desiredResolution: number | "";
   initialFlowRate: number | "";
+  /** Minimum circulation rate (gpm). Empty or 0 means no clamp. */
+  minFlowGpm: number | "";
   overbalanceSlug: number | "";
   safevisionNoSlug: number | "";
   topSlugBbl: number | "";
@@ -99,7 +101,52 @@ export interface TaperedResults {
   mudInDp: number;
 }
 
+/**
+ * Balanced state with DP in the hole: "Balanced after U-tube (string open)". Condition: the
+ * string is open, so the KMW column in the string and in the annulus settle to the same height
+ * and the pill volume is conserved. Pill interval assumed vertical (TVD = MD).
+ */
+export interface BalancedWithDp {
+  /** UI label for this state. */
+  label: "Balanced after U-tube (string open)";
+  /** Pill column height, ft (same in annulus and string). */
+  heightFt: number;
+  /** Top of the pill, ft MD (spot depth minus height; 0 when it reaches surface). */
+  topMdFt: number;
+  /** True when the balanced pill reaches surface (topMdFt clamped to 0). */
+  reachesSurface: boolean;
+  /** ESD at the anchor with the pill balanced, ppge. */
+  anchorEsdPpg: number;
+  /** anchorEsdPpg minus desired EMW, ppge. Over target alone is not a warning. */
+  vsTargetPpg: number;
+  /** Anchor ESD is under the target EMW (underbalanced direction): tint red. */
+  belowTarget: boolean;
+  /**
+   * True when anchor ESD >= FIT − 0.2 ppg, including when ESD is above the FIT.
+   * Null when no FIT is entered. The FIT is the `fit` input, never a constant.
+   * Tint amber (being over FIT is still nearFit; reachesSurface is a separate hard warning).
+   */
+  nearFit: boolean | null;
+  /** KMW that moves from the string into the annulus to reach this state, bbl. */
+  dumpBbl: number;
+  /** KMW left in the string in this state, bbl. */
+  remainingKmwInDp: number;
+}
+
+export interface CalcAssumptions {
+  /**
+   * Exponent n in APL(q) = APL_anchor × (q / q_anchor)^n.
+   * Used because the spotting engine has no annular-friction model vs flow.
+   * Not measured on this well. Show it on screen.
+   */
+  aplFlowExponent: number;
+}
+
 export interface CalcResults {
+  assumptions: CalcAssumptions;
+  /** True when minFlowGpm is greater than 0. False when blank or 0. */
+  minFlowSet: boolean;
+
   masp: number;
   initialApl: number;
   initialAplAnchor: number;
@@ -157,6 +204,8 @@ export interface CalcResults {
   totalPillVolAtSpotNoSlug: number;
   totalPillVolAtSpotWithSlug: number;
   topOfPillWithDp: number | "Surface";
+  /** Primary with-DP result. `topOfPillWithDp`, `minHeightWithDp`, `anchorPointEsd` etc. come from this. */
+  balancedWithDp: BalancedWithDp;
   topOfPillNoDp: number;
   drillStringPillHeight: number;
   topOfPillInsideDp: number;
@@ -172,8 +221,34 @@ export interface CalcResults {
   depthBlock: DepthBlock | null;
 }
 
+/** Dynamic SBP cannot hold the target even with the choke open. */
+export interface TargetExceeded {
+  /** psi above target with the choke fully open (required SBP below 0). */
+  psi: number;
+  /** Flow rate of that step, gpm. */
+  gpm: number;
+}
+
+/** Required dynamic SBP is still positive but below the choke control floor. */
+export interface BelowChokeFloor {
+  /** Required dynamic SBP, psi, in [0, floorPsi). */
+  requiredPsi: number;
+  /** Choke control floor, psi (`CHOKE_CONTROL_FLOOR_PSI`). */
+  floorPsi: number;
+  /** Flow rate of that step, gpm. */
+  gpm: number;
+}
+
 export interface ScheduleRow {
   step: number;
+  /** Required dynamic SBP = static SBP − APL at this row's flow, psi. Negative means target exceeded. */
+  dynamicSbpRequired: number;
+  /** Annular pressure loss at this row's flow, psi. */
+  aplPsi: number;
+  /** Set when dynamicSbpRequired < 0: "target exceeded by psi at gpm". */
+  targetExceeded: TargetExceeded | null;
+  /** Set when 0 <= dynamicSbpRequired < floor: choke is out of its control range but not fully open. */
+  belowChokeFloor: BelowChokeFloor | null;
   sbp: number | "Open Choke";
   flow: number;
   volume: number;
@@ -182,10 +257,36 @@ export interface ScheduleRow {
   staticSbp: number;
   activityNotes: string;
   hiddenSbp: number;
+  /** Dynamic anchor EMW (ppg) at this row's flow: target + overshoot / (0.052 × anchor TVD). */
+  anchorEmwPpg: number;
+  /** FIT − anchorEmwPpg (ppg), or null when there is no FIT input. */
+  fitMarginPpg: number | null;
+  /** True when static SBP is 0: the annulus pill is in place. */
+  pillInPlace: boolean;
+  /** MPGenie pill-in-place label, or null. */
+  note: string | null;
+  /** True when the solved flow was below minFlowGpm and the row is running at the minimum. */
+  heldAtMinFlow: boolean;
+  /** Pressure drop (psi) of one desired-resolution increment at the current pill top. */
+  resolutionPsi: number;
+  /** Height (ft) of one desired-resolution increment at the current pill top. */
+  resolutionFt: number;
+  /** Static anchor EMW (ppg) with pumps off, or null when this is not the pill-in-place row. */
+  pumpsOffAnchorEmwPpg: number | null;
+  /** "Pumps off: SBP 0, anchor 16.50 static", or null when this is not the pill-in-place row. */
+  pumpsOffNote: string | null;
 }
 
 export interface ScheduleResult {
   rows: ScheduleRow[];
+  /** Worst over-target row (largest psi) with its step, or null. Banner may use first or worst. */
+  targetExceeded: (TargetExceeded & { step: number }) | null;
+  /** First over-target row (lowest step number) with its step, or null. */
+  firstTargetExceeded: (TargetExceeded & { step: number }) | null;
+  /** Worst below-floor row (lowest requiredPsi) with its step, or null. */
+  belowChokeFloor: (BelowChokeFloor & { step: number }) | null;
+  /** First below-floor row (lowest step number) with its step, or null. */
+  firstBelowChokeFloor: (BelowChokeFloor & { step: number }) | null;
   mode: PillMode;
   heavyVolume: number;
   finalVolume: number;

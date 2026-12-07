@@ -113,9 +113,15 @@ describe("tapered trigger with a negative chase", () => {
   it("keeps main's rounded annulus share", () => {
     expect(r.calculatedChase).toBeCloseTo(-96.78, 2);
     expect(r.correctedChase).toBe(0);
-    expect(r.correctedPillVol).toBe(169);
-    expect(r.correctedPillVol).toBe(round(r.requiredVolAnnulus, 0));
-    expect(r.bblBackfill).toBe(0);
+    // requiredVolAnnulus and the chase are unchanged. kmwRoomWithPipe now stacks the tapered
+    // column (6 in liner annulus below the hanger, not one 8.835 in casing cap over the whole
+    // spot depth): 117 + 124 = 242 bbl of room, so the 363 bbl pill needs 121 bbl of backfill and
+    // the annulus share is capped at the room (118 bbl). It was 0 backfill / 169 bbl on the
+    // uniform-cap room of 485 bbl.
+    expect(round(r.requiredVolAnnulus, 0)).toBe(169);
+    expect(r.kmwRoomWithPipe).toBe(242);
+    expect(r.bblBackfill).toBe(121);
+    expect(r.correctedPillVol).toBe(118);
     expect(round(r.requiredVolAnnulus - r.calculatedChase, 0)).toBe(266);
   });
 });
