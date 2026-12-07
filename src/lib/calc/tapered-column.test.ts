@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { APL_FLOW_EXPONENT, PILL_IN_PLACE_NOTE, aplAtFlow } from "./apl-flow";
+import { APL_FLOW_EXPONENT, MIN_FLOW_UNSET_WARNING, PILL_IN_PLACE_NOTE, aplAtFlow } from "./apl-flow";
 import { calculate, collectWarnings } from "./engine";
 import { EMPTY_INPUTS } from "./examples";
 import { buildSchedule, CHOKE_CONTROL_FLOOR_PSI } from "./schedule";
@@ -449,6 +449,9 @@ describe("first vs worst over-target (Case A tapered)", () => {
     expect(sched.targetExceeded?.gpm).toBeCloseTo(sched.rows[6].flow, 9);
     expect(sched.rows[7].pillInPlace).toBe(true);
     expect(sched.rows[7].note).toBe(PILL_IN_PLACE_NOTE);
+    expect(sched.rows[7].pumpsOffAnchorEmwPpg).toBeCloseTo(16.5, 9);
+    expect(sched.rows[7].pumpsOffNote).toBe("Pumps off: SBP 0, anchor 16.50 static");
+    expect(sched.rows.slice(0, 7).every((row) => row.pumpsOffNote === null && row.pumpsOffAnchorEmwPpg === null)).toBe(true);
     expect(Math.round(sched.rows[7].staticSbp)).toBe(0);
   });
 });
@@ -492,6 +495,24 @@ describe("solved ladder, pill-in-place, resolution, and min flow (Case A tapered
     const i = { ...TAPERED, fit: "" as const };
     const s = buildSchedule(i, calculate(i), "noSlug");
     expect(s.rows.every((row) => row.fitMarginPpg === null)).toBe(true);
+  });
+
+  it("treats blank minFlowGpm as unset: minFlowSet is false and an amber warning is raised, but the ladder still runs", () => {
+    expect(r.minFlowSet).toBe(false);
+    const warnings = collectWarnings(TAPERED, r);
+    expect(warnings.some((w) => w.level === "warn" && w.text === MIN_FLOW_UNSET_WARNING)).toBe(true);
+    expect(MIN_FLOW_UNSET_WARNING).toBe("Minimum flow not set, ladder unclamped");
+    // Ladder is unclamped: step 7 keeps the solved ~67 gpm.
+    expect(sched.rows[6].heldAtMinFlow).toBe(false);
+    expect(sched.rows[6].flow).toBeCloseTo(67, 0);
+  });
+
+  it("sets minFlowSet and drops the unset warning when minFlowGpm is entered", () => {
+    const i = { ...TAPERED, minFlowGpm: 80 };
+    const res = calculate(i);
+    expect(res.minFlowSet).toBe(true);
+    const warnings = collectWarnings(i, res);
+    expect(warnings.some((w) => w.text === MIN_FLOW_UNSET_WARNING)).toBe(false);
   });
 
   it("clamps to minFlowGpm, flags heldAtMinFlow, and marks the row over when required goes negative", () => {

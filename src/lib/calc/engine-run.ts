@@ -57,6 +57,7 @@ function blockedResults(inputs: WellInputs): CalcResults | null {
   return {
     masp: Number.NaN,
     assumptions: { aplFlowExponent: APL_FLOW_EXPONENT },
+    minFlowSet: isNum(n(inputs, "minFlowGpm")),
     initialApl: Number.NaN,
     initialAplAnchor: Number.NaN,
     drillStringCap: Number.NaN,
@@ -216,6 +217,7 @@ export function calculate(inputs: WellInputs): CalcResults {
   return {
     masp: pressures.masp,
     assumptions: { aplFlowExponent: APL_FLOW_EXPONENT },
+    minFlowSet: isNum(n(inputs, "minFlowGpm")),
     initialApl: pressures.initialApl,
     initialAplAnchor: pressures.initialAplAnchor,
     drillStringCap: caps.drillStringCap,
@@ -376,6 +378,9 @@ export function collectWarnings(inputs: WellInputs, results: CalcResults): Warni
       level: "warn",
       text: "Initial flow rate exceeds the stated max flow rate.",
     });
+  }
+  if (!isNum(n(inputs, "minFlowGpm"))) {
+    warnings.push({ level: "warn", text: "Minimum flow not set, ladder unclamped" });
   }
   if (isNum(n(inputs, "minFlowGpm")) && n(inputs, "minFlowGpm") < 0) {
     warnings.push({ level: "error", text: "Minimum flow must be 0 or greater." });

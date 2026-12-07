@@ -6,7 +6,9 @@ import {
   anchorEmwAtOvershoot,
   flowToHoldFloor,
   overshootPsi,
+  pumpsOffNote,
   requiredDynamicSbp,
+  staticAnchorEmwPpg,
 } from "./apl-flow";
 
 describe("aplAtFlow", () => {
@@ -92,5 +94,13 @@ describe("anchorEmwAtOvershoot", () => {
     const emw = anchorEmwAtOvershoot(16.5, over, 14595);
     expect(emw).toBeCloseTo(16.63, 2);
     expect(emw).toBeCloseTo(16.5 + 97.92 / (0.052 * 14595), 12);
+  });
+});
+
+describe("staticAnchorEmwPpg and pumpsOffNote", () => {
+  it("is 16.50 for Case A and formats to 2 decimals", () => {
+    const emw = staticAnchorEmwPpg(15.6, (16.5 - 15.6) * 0.052 * 14595, 14595);
+    expect(emw).toBeCloseTo(16.5, 12);
+    expect(pumpsOffNote(emw)).toBe("Pumps off: SBP 0, anchor 16.50 static");
   });
 });

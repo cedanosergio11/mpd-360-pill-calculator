@@ -94,7 +94,8 @@ export function InputPanel() {
           unit="gpm"
           value={inputs.minFlowGpm}
           onChange={(v) => setField("minFlowGpm", v)}
-          hint="Default 0: no minimum. If the solved rate is below this, the row runs at the minimum and may go over target."
+          required
+          hint="Required. If blank, the calc still runs and an amber warning shows that the ladder is unclamped. If the solved rate is below this, the row runs at the minimum and may go over target."
         />
         <NumberField
           label="Static stripping pressure"

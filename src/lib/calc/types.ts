@@ -144,6 +144,8 @@ export interface CalcAssumptions {
 
 export interface CalcResults {
   assumptions: CalcAssumptions;
+  /** True when minFlowGpm is a number (including 0). False when blank. */
+  minFlowSet: boolean;
 
   masp: number;
   initialApl: number;
@@ -269,6 +271,10 @@ export interface ScheduleRow {
   resolutionPsi: number;
   /** Height (ft) of one desired-resolution increment at the current pill top. */
   resolutionFt: number;
+  /** Static anchor EMW (ppg) with pumps off, or null when this is not the pill-in-place row. */
+  pumpsOffAnchorEmwPpg: number | null;
+  /** "Pumps off: SBP 0, anchor 16.50 static", or null when this is not the pill-in-place row. */
+  pumpsOffNote: string | null;
 }
 
 export interface ScheduleResult {

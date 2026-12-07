@@ -1,4 +1,4 @@
-import { isNum } from "@/lib/utils";
+import { formatExact, isNum } from "@/lib/utils";
 
 /**
  * Power-law exponent n in APL(q) = APL_anchor × (q / q_anchor)^n.
@@ -9,16 +9,33 @@ import { isNum } from "@/lib/utils";
  */
 export const APL_FLOW_EXPONENT = 1.8;
 
-/**
- * Default minimum flow (gpm). There is no minimum or last-step flow in the v1 Excel
- * ladder or in this repo — only a 10 gpm snap on the old factor ladder, which was
- * rounding, not a pump minimum. 0 means no clamp: a row that can meet the choke
- * floor keeps its solved rate (Case A step 7 is about 67 gpm).
- */
-export const DEFAULT_MIN_FLOW_GPM = 0;
-
 export const PILL_IN_PLACE_NOTE =
   "Pill in place, SBP 0. Any circulation puts the anchor over target by APL(q).";
+
+/** Amber warning when minFlowGpm is blank. The ladder stays unclamped and the calc still runs. */
+export const MIN_FLOW_UNSET_WARNING = "Minimum flow not set, ladder unclamped";
+
+/**
+ * Static anchor EMW (ppg) with pumps off and SBP 0: current MW plus the full
+ * static stripping pressure at the anchor TVD. For Case A this is 16.50, not the
+ * circulating (dynamic) EMW and not the balanced U-tube ESD.
+ */
+export function staticAnchorEmwPpg(
+  currentMwPpg: number,
+  staticStrippingPsi: number,
+  anchorTvdFt: number,
+): number {
+  if (!isNum(currentMwPpg) || !isNum(staticStrippingPsi) || !isNum(anchorTvdFt) || anchorTvdFt <= 0) {
+    return Number.NaN;
+  }
+  return currentMwPpg + staticStrippingPsi / (0.052 * anchorTvdFt);
+}
+
+/** Second line on the pill-in-place row, e.g. "Pumps off: SBP 0, anchor 16.50 static". */
+export function pumpsOffNote(staticAnchorEmw: number): string | null {
+  if (!isNum(staticAnchorEmw)) return null;
+  return `Pumps off: SBP 0, anchor ${formatExact(staticAnchorEmw, 2)} static`;
+}
 
 /**
  * Annular pressure loss at flow `qGpm`, scaled from the anchor-rate APL.

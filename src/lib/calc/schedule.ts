@@ -3,6 +3,8 @@ import {
   APL_FLOW_EXPONENT,
   PILL_IN_PLACE_NOTE,
   anchorEmwAtOvershoot,
+  pumpsOffNote,
+  staticAnchorEmwPpg,
   aplAtFlow,
   applyMinFlow,
   flowToHoldFloor,
@@ -209,6 +211,8 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
       heldAtMinFlow: false,
       resolutionPsi: Number.NaN,
       resolutionFt: Number.NaN,
+      pumpsOffAnchorEmwPpg: null,
+      pumpsOffNote: null,
     });
 
     if (volume >= finalVolume - 1e-9) break;
@@ -274,6 +278,14 @@ export function buildSchedule(inputs: WellInputs, results: CalcResults, mode?: P
     const pillInPlace = isNum(row.staticSbp) && row.staticSbp <= 1e-9;
     row.pillInPlace = pillInPlace;
     row.note = pillInPlace ? PILL_IN_PLACE_NOTE : null;
+    if (pillInPlace) {
+      const staticEmw = staticAnchorEmwPpg(currentMw, results.staticStrippingPressure, anchorTvd);
+      row.pumpsOffAnchorEmwPpg = isNum(staticEmw) ? staticEmw : null;
+      row.pumpsOffNote = pumpsOffNote(staticEmw);
+    } else {
+      row.pumpsOffAnchorEmwPpg = null;
+      row.pumpsOffNote = null;
+    }
 
     const over = overshootPsi(required);
     row.anchorEmwPpg = anchorEmwAtOvershoot(desiredEmw, isNum(over) ? over : 0, anchorTvd);

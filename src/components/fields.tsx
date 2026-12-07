@@ -7,19 +7,24 @@ export function Field({
   label,
   unit,
   hint,
+  required,
   children,
   className,
 }: {
   label: string;
   unit?: string;
   hint?: string;
+  required?: boolean;
   children: ReactNode;
   className?: string;
 }) {
   return (
     <div className={cn("grid gap-1.5", className)}>
       <div className="flex items-baseline justify-between gap-2">
-        <Label className="text-pretty">{label}</Label>
+        <Label className="text-pretty">
+          {label}
+          {required ? <span className="text-muted-foreground"> *</span> : null}
+        </Label>
         {unit ? (
           <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">{unit}</span>
         ) : null}
@@ -38,6 +43,7 @@ export function NumberField({
   hint,
   step = "any",
   disabled,
+  required,
 }: {
   label: string;
   unit?: string;
@@ -46,14 +52,16 @@ export function NumberField({
   hint?: string;
   step?: string;
   disabled?: boolean;
+  required?: boolean;
 }) {
   return (
-    <Field label={label} unit={unit} hint={hint}>
+    <Field label={label} unit={unit} hint={hint} required={required}>
       <Input
         type="number"
         step={step}
         inputMode="decimal"
         disabled={disabled}
+        aria-required={required || undefined}
         value={value}
         onChange={(e) => {
           const raw = e.target.value;
