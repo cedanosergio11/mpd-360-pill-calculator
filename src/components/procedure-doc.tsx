@@ -1,4 +1,5 @@
 import type { CalcResults, ScheduleResult, WellInputs } from "@/lib/calc/types";
+import { VERTICAL_PILL_NOTE } from "@/components/notes";
 import { esdCasingWithDp } from "@/lib/calc/engine";
 import { asNum, formatExact, formatNumber, isNum } from "@/lib/utils";
 import { formatVersion } from "@/lib/version";
@@ -320,6 +321,7 @@ export function ProcedureDoc({
             />
             <Line k="Pill height (annulus = string)" v={`${dFt(bal.heightFt)} ft`} />
           </dl>
+          <p className="mt-2 text-xs font-medium text-warn">{VERTICAL_PILL_NOTE}</p>
         </div>
       </section>
 

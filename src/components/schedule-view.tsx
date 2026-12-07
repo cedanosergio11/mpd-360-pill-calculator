@@ -1,4 +1,5 @@
 import type { CalcResults, ScheduleResult, WellInputs } from "@/lib/calc/types";
+import { VERTICAL_PILL_NOTE } from "@/components/notes";
 import { MIN_FLOW_UNSET_WARNING } from "@/lib/calc/apl-flow";
 import { ScheduleSbpChart } from "@/components/schedule-chart";
 import { formatNumber, isNum } from "@/lib/utils";
@@ -82,8 +83,9 @@ export function ScheduleView({
               : "Waiting for inputs"}
           </span>
         </div>
+        <p className="mb-3 text-xs font-medium text-warn">{VERTICAL_PILL_NOTE}</p>
         {!results.minFlowSet ? (
-          <div role="status" className="mb-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
+          <div role="status" className="mb-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">
             {MIN_FLOW_UNSET_WARNING}. Enter a minimum flow in Operational settings.
           </div>
         ) : null}
@@ -110,7 +112,7 @@ export function ScheduleView({
           </div>
         ) : null}
         {schedule.firstBelowChokeFloor && schedule.belowChokeFloor ? (
-          <div role="status" className="mb-3 rounded-lg border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-sm text-amber-700 dark:text-amber-300">
+          <div role="status" className="mb-3 rounded-lg border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-sm text-warn">
             Required SBP below the {Math.round(schedule.firstBelowChokeFloor.floorPsi)} psi choke floor from step{" "}
             {schedule.firstBelowChokeFloor.step} ({Math.round(schedule.firstBelowChokeFloor.requiredPsi)} psi at{" "}
             {Math.round(schedule.firstBelowChokeFloor.gpm)} gpm). Lowest is {Math.round(schedule.belowChokeFloor.requiredPsi)} psi at{" "}
@@ -169,7 +171,7 @@ export function ScheduleView({
                     ) : null}
                     {row.pumpsOffNote ? <span className="block">{row.pumpsOffNote}</span> : null}
                     {row.heldAtMinFlow ? (
-                      <span className="block font-medium text-amber-700 dark:text-amber-300">
+                      <span className="block font-medium text-warn">
                         Held at {asNumSafe(inputs.minFlowGpm)} gpm minimum flow
                       </span>
                     ) : null}
@@ -180,7 +182,7 @@ export function ScheduleView({
                       </span>
                     ) : null}
                     {row.belowChokeFloor ? (
-                      <span className="font-medium text-amber-700 dark:text-amber-300">
+                      <span className="font-medium text-warn">
                         Required SBP {Math.round(row.belowChokeFloor.requiredPsi)} psi, below {Math.round(row.belowChokeFloor.floorPsi)} psi choke floor
                         {row.activityNotes ? " · " : ""}
                       </span>
@@ -205,7 +207,7 @@ export function ScheduleView({
 function marginTone(m: number | null): string {
   if (m === null) return "";
   if (m < 0) return "text-destructive";
-  if (m <= 0.2) return "text-amber-700 dark:text-amber-300";
+  if (m <= 0.2) return "text-warn";
   return "";
 }
 
